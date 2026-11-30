@@ -30,7 +30,8 @@
     fundIS: 'Estado de resultados: ventas, utilidades y márgenes de los últimos 4 años fiscales y de los últimos 12 meses (12M). Crec. = variación frente al año anterior.',
     fundBS: 'Balance: lo que la empresa tiene (activos), lo que debe (pasivos) y lo que pertenece a los accionistas (patrimonio) al cierre de cada año fiscal. Deuda neta = deuda financiera − caja (negativa = tiene más caja que deuda). ROIC = utilidad operativa después de impuestos (21%) ÷ capital invertido: si supera el costo de capital (~8–10%) la empresa crea valor.',
     fundCF: 'Flujo de caja: la caja real que genera la operación, lo que invierte (capex) y lo que devuelve a los accionistas (recompras y dividendos). FCF = flujo operativo − capex. Conversión = FCF ÷ utilidad neta: cerca o sobre 100% indica utilidades de buena calidad.',
-    fundChart: 'Ventas, utilidad neta y flujo de caja libre por año fiscal.',
+    fundChart: 'Ventas, utilidad neta y flujo de caja libre del período elegido.',
+    fundPer: 'Anual = últimos 4 años fiscales y últimos 12 meses. Trimestral = últimos 5 trimestres (con crecimiento frente al trimestre anterior y, el último, frente al mismo trimestre del año anterior). Año a la fecha = lo que va del año fiscal frente al mismo período del año anterior. Las empresas publican resultados por trimestre, no por mes.',
     fundOverview: 'Resumen de calidad de cada acción frente a la mediana de sus pares. Verde = mejor que sus pares; rojo = peor. Toca una fila para ver su detalle.',
   };
   const fmtK = (v, f) => v == null ? '—' : f === 'pct' ? pct(v, 1, false).replace(/^/, v < 0 ? '' : '') : nf(v, f === 'x' ? 2 : 2) + (f === 'x' ? '×' : '');
@@ -55,53 +56,105 @@
       <p class="note" style="margin-top:8px">Pares: ${peers || '—'}${it.industry ? ' · Industria: ' + esc(it.industry) : ''}. Entre paréntesis, cuántos pares tienen el dato.</p>`;
   }
 
-  function stmt(st, it, o) {
-    if (!st) return null;
-    const Y = st.years, cols = Y.map(per), hasT = !!st.ttmDate, cur = (it && it.cur) || 'USD';
-    const head = `<tr><th></th>${cols.map(c => `<th>${c}</th>`).join('')}${hasT ? `<th>12M ${per(st.ttmDate)}</th>` : ''}</tr>`;
-    const get = (sec, k) => [...(st[sec][k] || Y.map(() => null)), ...(hasT && st[sec + 'Ttm'] ? [st[sec + 'Ttm'][k]] : [])];
-    const n = Y.length + (hasT ? 1 : 0);
-    const row = (label, vals, fmt = money, cls) => `<tr><td>${label}</td>${vals.map(v => `<td class="${cls ? cls(v) : ''}">${fmt(v)}</td>`).join('')}${vals.length < n ? '<td></td>'.repeat(n - vals.length) : ''}</tr>`;
-    const sub = (label, vals) => `<tr class="subrow"><td style="padding-left:16px;color:var(--muted);font-size:12px">${label}</td>${vals.map(v => `<td style="color:var(--muted);font-size:12px">${v == null ? '' : pct(v, 1, false)}</td>`).join('')}</tr>`;
-    const ratio = (a, b) => a.map((v, i) => v != null && b[i] ? v / b[i] : null);
-    const growth = a => a.map((v, i) => i && v != null && a[i - 1] ? (v / a[i - 1] - 1) : null).map((g, i) => i === Y.length && hasT ? null : g);
-    const gcls = v => v == null ? '' : v > 0 ? 'up' : 'down';
-    const R = get('is', 'TotalRevenue'), GP = get('is', 'GrossProfit'), OI = get('is', 'OperatingIncome'), EB = get('is', 'EBITDA'), NI = get('is', 'NetIncome');
-    const EPS = get('is', 'DilutedEPS');
-    const is = `<table class="${o.cls}"><thead>${head}</thead><tbody>
-      ${row('Ventas', R)}${`<tr class="subrow"><td style="padding-left:16px;color:var(--muted);font-size:12px">crec.</td>${growth(R).map(v => `<td class="${gcls(v)}" style="font-size:12px">${v == null ? '' : pct(v, 1)}</td>`).join('')}</tr>`}
-      ${row('Utilidad bruta', GP)}${sub('margen', ratio(GP, R))}
-      ${row('Utilidad operativa', OI)}${sub('margen', ratio(OI, R))}
-      ${row('EBITDA', EB)}${sub('margen', ratio(EB, R))}
-      ${row('Utilidad neta', NI, money, v => v != null && v < 0 ? 'down' : '')}${sub('margen', ratio(NI, R))}
-      ${row('UPA (diluida)', EPS, v => v == null ? '—' : nf(v, 2))}</tbody></table>`;
-    const b = k => st.bs[k] || Y.map(() => null);
-    const A = b('TotalAssets'), L = b('TotalLiabilitiesNetMinorityInterest'), E = b('StockholdersEquity'), C = b('CashAndCashEquivalents'), Dt = b('TotalDebt');
-    const CA = b('CurrentAssets'), CL = b('CurrentLiabilities'), IC = b('InvestedCapital'), NIy = (st.is.NetIncome || []), OIy = (st.is.OperatingIncome || []);
-    const headY = `<tr><th></th>${cols.map(c => `<th>${c}</th>`).join('')}</tr>`;
-    const rowY = (label, vals, fmt = money, cls) => `<tr><td>${label}</td>${vals.map(v => `<td class="${cls ? cls(v) : ''}">${fmt(v)}</td>`).join('')}</tr>`;
-    const x2 = v => v == null ? '—' : nf(v, 2) + '×', p1 = v => v == null ? '—' : pct(v, 1, false);
-    const bs = `<table class="${o.cls}"><thead>${headY}</thead><tbody>
-      ${rowY('Activos totales', A)}${rowY('Pasivos totales', L)}${rowY('Patrimonio', E, money, v => v != null && v < 0 ? 'down' : '')}
-      ${rowY('Caja', C)}${rowY('Deuda financiera', Dt)}${rowY('Deuda neta', Dt.map((d, i) => d != null && C[i] != null ? d - C[i] : null))}
-      ${rowY('Liquidez corriente', ratio(CA, CL), x2)}${rowY('Deuda / patrimonio', ratio(Dt, E), x2)}
-      ${rowY('ROE', ratio(NIy, E), p1)}${rowY('ROIC', OIy.map((v, i) => v != null && IC[i] ? v * 0.79 / IC[i] : null), p1)}</tbody></table>`;
-    const OCF = get('cf', 'OperatingCashFlow'), CX = get('cf', 'CapitalExpenditure'), FCF = get('cf', 'FreeCashFlow');
-    const BB = get('cf', 'RepurchaseOfCapitalStock'), DV = get('cf', 'CashDividendsPaid');
-    const pos = a => a.map(v => v == null ? null : -v);
-    const cf = `<table class="${o.cls}"><thead>${head}</thead><tbody>
-      ${row('Flujo operativo', OCF)}${row('Capex (inversión)', pos(CX))}${row('Flujo de caja libre', FCF, money, v => v != null && v < 0 ? 'down' : '')}
-      ${sub('margen FCF', ratio(FCF, R))}${sub('conversión FCF / utilidad', ratio(FCF, NI))}
-      ${row('Recompras de acciones', pos(BB))}${row('Dividendos pagados', pos(DV))}</tbody></table>`;
-    const note = `<p class="note" style="margin-top:8px">Cifras en ${cur === 'USD' ? 'US$' : esc(cur)} · B = miles de millones · M = millones · años fiscales que terminan en el mes indicado.</p>`;
-    return { is: is + note, bs: bs + note, cf: cf + note };
+  // Vista de los estados según el período: 'a' anual (4 años + 12M), 'q' últimos 5 trimestres,
+  // 'ytd' año fiscal a la fecha frente al mismo período del año anterior.
+  function view(st, mode) {
+    const Y = st.years, Q = st.qd || [], secs = ['is', 'bs', 'cf'];
+    const pick = (sec, k, src) => (st[src + sec] || st[sec] || {})[k];
+    if (mode === 'q' && Q.length) {
+      const cols = Q.map(d => per(d));
+      const v = {}; secs.forEach(sec => { v[sec] = k => (st['q' + sec] || {})[k] || Q.map(() => null); });
+      return { mode, cols, bsCols: cols, v, growLab: 'crec. vs trim. anterior', yoy: true,
+        note: 'Trimestres que terminan en el mes indicado. Crec. anual = frente al mismo trimestre del año anterior (solo el último, por los datos disponibles).' };
+    }
+    if (mode === 'ytd' && Q.length) {
+      const fyEnd = Y[Y.length - 1], last = Q[Q.length - 1];
+      const after = Q.filter(d => d > fyEnd);                       // trimestres del año fiscal en curso
+      const yearBack = d => (+d.slice(0, 4) - 1) + d.slice(4);
+      const sum = (sec, k, ds) => { const a = st['q' + sec] && st['q' + sec][k]; if (!a) return null;
+        const vals = ds.map(d => a[Q.indexOf(d)]); return vals.some(x => x == null) ? null : vals.reduce((x, y) => x + y, 0); };
+      const ann = (sec, k, i) => st[sec][k] ? st[sec][k][i] : null;
+      let cur, prev, lab;
+      if (!after.length) {                                          // el último trimestre cierra el año fiscal
+        cur = (sec, k) => ann(sec, k, Y.length - 1); prev = (sec, k) => ann(sec, k, Y.length - 2);
+        lab = [per(Y[Y.length - 2]), per(fyEnd)];
+      } else {
+        // año anterior a la misma fecha = año fiscal cerrado − sus trimestres posteriores a la misma fecha del año pasado
+        const cut = yearBack(last), tail = Q.filter(d => d > cut && d <= fyEnd);
+        cur = (sec, k) => sum(sec, k, after);
+        prev = (sec, k) => { const fy = ann(sec, k, Y.length - 1), t = sum(sec, k, tail); return fy != null && t != null ? fy - t : null; };
+        const m0 = MES[(+fyEnd.slice(5, 7)) % 12], m1 = MES[+last.slice(5, 7) - 1];
+        lab = [`${m0}–${m1} ${String(+last.slice(2, 4) - 1).padStart(2, '0')}`, `${m0}–${m1} ${last.slice(2, 4)}`];
+      }
+      const v = { is: k => [prev('is', k), cur('is', k)], cf: k => [prev('cf', k), cur('cf', k)],
+        bs: k => [st.bs[k] ? st.bs[k][Y.length - 1] : null, after.length && st.qbs && st.qbs[k] ? st.qbs[k][Q.length - 1] : (st.bs[k] ? st.bs[k][Y.length - 1] : null)] };
+      return { mode, cols: lab, bsCols: [`cierre ${per(fyEnd)}`, `${per(last)}`], v, varCol: true, growLab: '',
+        note: 'Año fiscal a la fecha: suma de los trimestres del año fiscal en curso frente al mismo período del año anterior. Balance: cierre del último año fiscal frente al último trimestre.' };
+    }
+    const hasT = !!st.ttmDate, cols = [...Y.map(per), ...(hasT ? ['12M ' + per(st.ttmDate)] : [])];
+    const v = { bs: k => st.bs[k] || Y.map(() => null) };
+    ['is', 'cf'].forEach(sec => { v[sec] = k => [...(st[sec][k] || Y.map(() => null)), ...(hasT ? [st[sec + 'Ttm'] ? st[sec + 'Ttm'][k] : null] : [])]; });
+    return { mode: 'a', cols, bsCols: Y.map(per), v, growLab: 'crec. vs año anterior', ttm: hasT, note: 'Años fiscales que terminan en el mes indicado; 12M = últimos 12 meses.' };
   }
 
-  function chartData(st) {
+  function stmt(st, it, o, mode = 'a') {
     if (!st) return null;
-    const Y = st.years;
-    return { labels: Y.map(per), rev: st.is.TotalRevenue || [], ni: st.is.NetIncome || [], fcf: st.cf.FreeCashFlow || [] };
+    const V = view(st, mode), cur = (it && it.cur) || 'USD';
+    const head = cols => `<tr><th></th>${cols.map(c => `<th>${c}</th>`).join('')}${V.varCol ? '<th>Var.</th>' : ''}</tr>`;
+    const chg = (a, b) => a != null && b != null && a !== 0 ? (b - a) / Math.abs(a) : null;
+    const varCell = (vals, kind) => { if (!V.varCol) return '';
+      const [a, b] = vals; if (kind === 'pp') { const d = a != null && b != null ? (b - a) * 100 : null; return `<td style="color:var(--muted);font-size:12px">${d == null ? '' : (d > 0 ? '+' : '') + nf(d, 1) + ' pp'}</td>`; }
+      if (kind === 'x') { const d = a != null && b != null ? b - a : null; return `<td style="color:var(--muted);font-size:12px">${d == null ? '' : (d > 0 ? '+' : '') + nf(d, 2)}</td>`; }
+      const g = chg(a, b); return `<td class="${g == null ? '' : g > 0 ? 'up' : 'down'}">${g == null ? '—' : pct(g, 1)}</td>`; };
+    const row = (label, vals, fmt = money, cls) => `<tr><td>${label}</td>${vals.map(x => `<td class="${cls ? cls(x) : ''}">${fmt(x)}</td>`).join('')}${varCell(vals)}</tr>`;
+    const subRow = (label, vals, fmt, kind) => `<tr><td style="padding-left:16px;color:var(--muted);font-size:12px">${label}</td>${vals.map(x => `<td style="color:var(--muted);font-size:12px">${x == null ? '' : fmt(x)}</td>`).join('')}${varCell(vals, kind)}</tr>`;
+    const sub = (label, vals) => subRow(label, vals, x => pct(x, 1, false), 'pp');
+    const ratio = (a, b) => a.map((x, i) => x != null && b[i] ? x / b[i] : null);
+    const gcls = x => x == null ? '' : x > 0 ? 'up' : 'down';
+    const grow = a => a.map((x, i) => i && x != null && a[i - 1] ? x / a[i - 1] - 1 : null).map((g, i) => V.ttm && i === a.length - 1 ? null : g);
+    const growRows = R => {
+      if (V.varCol) return '';
+      const g = grow(R);
+      let h = `<tr><td style="padding-left:16px;color:var(--muted);font-size:12px">${V.growLab}</td>${g.map(x => `<td class="${gcls(x)}" style="font-size:12px">${x == null ? '' : pct(x, 1)}</td>`).join('')}</tr>`;
+      if (V.yoy && R.length >= 5) { const y = R[4] != null && R[0] ? R[4] / R[0] - 1 : null;
+        h += `<tr><td style="padding-left:16px;color:var(--muted);font-size:12px">crec. anual (último trim.)</td>${R.map((_, i) => `<td class="${i === 4 ? gcls(y) : ''}" style="font-size:12px">${i === 4 && y != null ? pct(y, 1) : ''}</td>`).join('')}</tr>`; }
+      return h; };
+    const I = k => V.v.is(k), C = k => V.v.cf(k), B = k => V.v.bs(k);
+    const Rv = I('TotalRevenue'), GP = I('GrossProfit'), OI = I('OperatingIncome'), EB = I('EBITDA'), NI = I('NetIncome'), EPS = I('DilutedEPS');
+    const is = `<table class="${o.cls}"><thead>${head(V.cols)}</thead><tbody>
+      ${row('Ventas', Rv)}${growRows(Rv)}
+      ${row('Utilidad bruta', GP)}${sub('margen', ratio(GP, Rv))}
+      ${row('Utilidad operativa', OI)}${sub('margen', ratio(OI, Rv))}
+      ${row('EBITDA', EB)}${sub('margen', ratio(EB, Rv))}
+      ${row('Utilidad neta', NI, money, x => x != null && x < 0 ? 'down' : '')}${sub('margen', ratio(NI, Rv))}${growRows(NI).replace(V.growLab, V.growLab.replace('crec.', 'crec. utilidad')).replace('crec. anual (último trim.)', 'crec. anual utilidad')}
+      ${row('UPA (diluida)', EPS, x => x == null ? '—' : nf(x, 2))}</tbody></table>`;
+    const A = B('TotalAssets'), L = B('TotalLiabilitiesNetMinorityInterest'), E = B('StockholdersEquity'), Ca = B('CashAndCashEquivalents'), Dt = B('TotalDebt');
+    const CA = B('CurrentAssets'), CL = B('CurrentLiabilities'), IC = B('InvestedCapital');
+    const x2 = x => x == null ? '—' : nf(x, 2) + '×', p1 = x => x == null ? '—' : pct(x, 1, false);
+    // ROE y ROIC solo en anual (en un trimestre la utilidad no es de un año completo)
+    const NIa = V.mode === 'a' ? (st.is.NetIncome || []) : null, OIa = V.mode === 'a' ? (st.is.OperatingIncome || []) : null;
+    const bs = `<table class="${o.cls}"><thead>${head(V.bsCols)}</thead><tbody>
+      ${row('Activos totales', A)}${row('Pasivos totales', L)}${row('Patrimonio', E, money, x => x != null && x < 0 ? 'down' : '')}
+      ${row('Caja', Ca)}${row('Deuda financiera', Dt)}${row('Deuda neta', Dt.map((d, i) => d != null && Ca[i] != null ? d - Ca[i] : null))}
+      ${subRow('Liquidez corriente', ratio(CA, CL), x2, 'x').replace('padding-left:16px;color:var(--muted);font-size:12px', '')}
+      ${subRow('Deuda / patrimonio', ratio(Dt, E), x2, 'x').replace('padding-left:16px;color:var(--muted);font-size:12px', '')}
+      ${NIa ? row('ROE', ratio(NIa, E), p1) + row('ROIC', OIa.map((x, i) => x != null && IC[i] ? x * 0.79 / IC[i] : null), p1) : ''}</tbody></table>`;
+    const OCF = C('OperatingCashFlow'), CX = C('CapitalExpenditure'), FCF = C('FreeCashFlow'), BB = C('RepurchaseOfCapitalStock'), DV = C('CashDividendsPaid');
+    const pos = a => a.map(x => x == null ? null : -x);
+    const cf = `<table class="${o.cls}"><thead>${head(V.cols)}</thead><tbody>
+      ${row('Flujo operativo', OCF)}${row('Capex (inversión)', pos(CX))}${row('Flujo de caja libre', FCF, money, x => x != null && x < 0 ? 'down' : '')}
+      ${sub('margen FCF', ratio(FCF, Rv))}${sub('conversión FCF / utilidad', ratio(FCF, NI))}
+      ${row('Recompras de acciones', pos(BB))}${row('Dividendos pagados', pos(DV))}</tbody></table>`;
+    const note = `<p class="note" style="margin-top:8px">Cifras en ${cur === 'USD' ? 'US$' : esc(cur)} · B = miles de millones · M = millones · ${V.note}</p>`;
+    return { is: is + note, bs: bs + note, cf: cf + note, cols: V.cols };
   }
+
+  function chartData(st, mode = 'a') {
+    if (!st) return null;
+    const V = view(st, mode);
+    return { labels: V.cols, rev: V.v.is('TotalRevenue'), ni: V.v.is('NetIncome'), fcf: V.v.cf('FreeCashFlow') };
+  }
+  const PERIODS = [['a', 'Anual'], ['q', 'Trimestral'], ['ytd', 'Año a la fecha']];
 
   // resumen de calidad de todas las posiciones frente a sus pares
   const OV = [['roe', 'ROE', 1, 'pct'], ['pm', 'Margen neto', 1, 'pct'], ['revG', 'Crec. ventas', 1, 'pct'], ['de', 'Deuda/patr.', -1, 'x'],
@@ -122,5 +175,5 @@
         ${OV.map(([c, , b, f]) => `<td class="${vs(r[c], r.it.kpiMed[c], b)}">${fmtK(r[c], f)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
 
-  window.FundUI = { KPI, DEF, kpiTable, stmt, chartData, overview, money };
+  window.FundUI = { KPI, DEF, kpiTable, stmt, chartData, overview, money, PERIODS };
 })();

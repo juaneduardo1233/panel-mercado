@@ -904,7 +904,7 @@ STMT_TYPES = {
 def _statement(sym, crumb):
     names = [t for v in STMT_TYPES.values() for t in v]
     types = ",".join(["annual" + t for t in names] + ["trailing" + t for t in STMT_TYPES["is"] + STMT_TYPES["cf"]]
-                     + ["quarterlyTotalRevenue", "quarterlyNetIncome"])
+                     + ["quarterly" + t for t in names])
     r = session.get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{quote(sym)}",
                     params={"type": types, "period1": int(time.time()) - 6 * 365 * 86400, "period2": int(time.time()),
                             "crumb": crumb}, timeout=20)
@@ -925,9 +925,12 @@ def _statement(sym, crumb):
             if d and d > years[-1]:
                 out[sec + "Ttm"] = {t: (v[1] if v and v[0] == d else None) for t, v in ttm.items()}
                 out["ttmDate"] = d
-    q = sorted(raw.get("quarterlyTotalRevenue", {}))[-5:]
-    out["q"] = {"dates": q, "rev": [raw["quarterlyTotalRevenue"].get(d) for d in q],
-                "ni": [raw.get("quarterlyNetIncome", {}).get(d) for d in q]}
+    # trimestres (Yahoo entrega los últimos 5): permiten la vista trimestral y el año fiscal a la fecha
+    q = sorted({d for t in names for d in raw.get("quarterly" + t, {})})[-5:]
+    out["qd"] = q
+    for sec, ts in STMT_TYPES.items():
+        out["q" + sec] = {t: [raw.get("quarterly" + t, {}).get(d) for d in q] for t in ts}
+    out["v"] = 2
     return out
 
 
@@ -983,7 +986,7 @@ def build_statements(syms):
     """Estados financieros anuales (4 años + últimos 12 meses) de las acciones. Caché de 24 h."""
     cache = _load_json(STMT_CACHE, {})
     now = time.time()
-    need = [s for s in syms if s not in cache or now - cache[s].get("t", 0) > STMT_TTL]
+    need = [s for s in syms if s not in cache or now - cache[s].get("t", 0) > STMT_TTL or cache[s].get("d", {}).get("v") != 2]
     if need:
         try:
             crumb = yahoo_crumb()

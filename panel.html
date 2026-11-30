@@ -240,7 +240,7 @@ let D = null, charts = {}, nextAt = 0;
 const S = { perf: '6M', rates: '1A', credit: '1A', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', monitor: 'indice', port: '1A', pf: '0', comp: null, sim: null, simBase: null, simR: '1A', sort: { k: 'mv', d: -1 },
             projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000',
-            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '', fsym: '', fsort: { k: 'score', d: -1 } };
+            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '', fsym: '', fsort: { k: 'score', d: -1 }, fper: 'a' };
 try { const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m; } catch (_) {}
 
 const nf = (v, d = 2) => v == null ? '—' : v.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -338,18 +338,19 @@ function fundHTML() {
   const syms = P.rows.map(r => r.sym).filter(s => R.items[s] && R.items[s].kpi);
   if (!syms.length) return '';
   if (!syms.includes(S.fsym)) S.fsym = syms[0];
-  const s = S.fsym, it = R.items[s], T = FundUI.stmt(ST[s], it, { cls: 't' });
+  const s = S.fsym, it = R.items[s], T = FundUI.stmt(ST[s], it, { cls: 't' }, S.fper);
   const label = (k, l) => `<span${ta(k)}>${l}</span>`;
   return `<section id="fundamentales"><div class="sec-head"><h2>Fundamentales</h2><p>Estados financieros y KPIs frente a empresas comparables · Yahoo Finance, se renuevan cada 12–24 h</p></div>
     <div class="card"><h3${ta('fundOverview')}>Calidad frente a sus pares</h3><p class="sub">Clic en una fila para ver su detalle · clic en un encabezado para ordenar</p>
       <div class="tbl-wrap">${FundUI.overview(P, R, { cls: 't', sort: S.fsort, tip: k => ta(k) })}</div></div>
     <div class="card-head" style="margin:16px 0 10px" id="fundDetail"><h3 style="margin:0;font-size:16px">${esc(s)} · ${esc(it.name || '')}${it.industry ? ` <span style="color:var(--muted);font-weight:400;font-size:13px">· ${esc(it.industry)}</span>` : ''}</h3>
-      <select class="sel" id="fsymSel">${syms.map(x => `<option${x === s ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      <div style="display:flex;gap:10px;align-items:center"><span${ta('fundPer')} style="font-size:12.5px;color:var(--muted)">Período</span>${segHTML('fper', FundUI.PERIODS)}
+      <select class="sel" id="fsymSel">${syms.map(x => `<option${x === s ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div></div>
     <div class="grid g2">
       <div class="card"><h3${ta('fundPeers')}>KPIs frente a sus pares</h3><p class="sub">Últimos 12 meses · mediana de empresas similares</p><div class="tbl-wrap">${FundUI.kpiTable(it, { cls: 't', sym: s, label })}</div></div>
-      ${T ? `<div class="card"><h3${ta('fundChart')}>Ventas, utilidad y flujo de caja libre</h3><p class="sub">Por año fiscal</p><div class="chart-box" style="height:300px"><canvas id="cFund"></canvas></div></div>
-      <div class="card"><h3${ta('fundIS')}>Estado de resultados</h3><p class="sub">4 años fiscales y últimos 12 meses</p><div class="tbl-wrap">${T.is}</div></div>
-      <div class="card"><h3${ta('fundBS')}>Balance</h3><p class="sub">Al cierre de cada año fiscal</p><div class="tbl-wrap">${T.bs}</div></div>
+      ${T ? `<div class="card"><h3${ta('fundChart')}>Ventas, utilidad y flujo de caja libre</h3><p class="sub">${FundUI.PERIODS.find(p => p[0] === S.fper)[1]}</p><div class="chart-box" style="height:300px"><canvas id="cFund"></canvas></div></div>
+      <div class="card"><h3${ta('fundIS')}>Estado de resultados</h3><p class="sub">${S.fper === 'q' ? 'Últimos 5 trimestres' : S.fper === 'ytd' ? 'Año fiscal a la fecha vs año anterior' : '4 años fiscales y últimos 12 meses'}</p><div class="tbl-wrap">${T.is}</div></div>
+      <div class="card"><h3${ta('fundBS')}>Balance</h3><p class="sub">${S.fper === 'q' ? 'Al cierre de cada trimestre' : S.fper === 'ytd' ? 'Cierre del año fiscal vs último trimestre' : 'Al cierre de cada año fiscal'}</p><div class="tbl-wrap">${T.bs}</div></div>
       <div class="card"><h3${ta('fundCF')}>Flujo de caja</h3><p class="sub">Caja generada, invertida y devuelta al accionista</p><div class="tbl-wrap">${T.cf}</div></div>`
       : `<div class="card"><p class="sub">Sin estados financieros para ${esc(s)}.</p></div>`}
     </div><p class="note">Para bancos, aseguradoras y REITs algunos indicadores (margen bruto, deuda/patrimonio, payout) no son comparables con otras industrias.</p></section>`;
@@ -1371,7 +1372,7 @@ function footerHTML() {
 function drawAll() {
   const dates = D.dates.map(shortDate);
   if (window.FundUI && D.stmts && document.getElementById('cFund')) {
-    const c = FundUI.chartData(D.stmts[S.fsym]);
+    const c = FundUI.chartData(D.stmts[S.fsym], S.fper);
     if (c) draw('cFund', { type: 'bar', data: { labels: c.labels, datasets: [
       { label: 'Ventas', data: c.rev, backgroundColor: sc(0) }, { label: 'Utilidad neta', data: c.ni, backgroundColor: sc(1) },
       { label: 'Flujo de caja libre', data: c.fcf, backgroundColor: sc(2) }] },

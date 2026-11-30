@@ -345,7 +345,7 @@ const sc = i => css(SERIES[i]);
 let D = null, charts = {}, nextAt = 0, sheetMode = null;
 const S = { tab: 'hoy', mk: 'indices', perf: '1M', rates: '6M', credit: '6M', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', corrSym: '^GSPC', monitor: 'indice', port: '1A', pf: '0', cv: 'res', sim: null, simBase: null, simR: '1A', sort: 'mv', sigF: 'all',
-            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '', fsym: '', fsort: { k: 'score', d: -1 } };
+            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '', fsym: '', fsort: { k: 'score', d: -1 }, fper: 'a' };
 try {
   const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m;
   const t = localStorage.getItem('movil-tab'); if (t) S.tab = t;
@@ -987,16 +987,17 @@ function fundHTML(P) {
   const syms = P.rows.map(r => r.sym).filter(s => R.items[s] && R.items[s].kpi);
   if (!syms.length) return `<div class="card"><p class="sub" style="margin:0">Los fundamentales aparecerán en la próxima actualización.</p></div>`;
   if (!syms.includes(S.fsym)) S.fsym = syms[0];
-  const s = S.fsym, it = R.items[s], st = ST[s], T = FundUI.stmt(st, it, { cls: 'ptbl' });
+  const s = S.fsym, it = R.items[s], st = ST[s], T = FundUI.stmt(st, it, { cls: 'ptbl' }, S.fper);
   const label = (k, l) => `<span style="display:inline-flex;gap:5px;align-items:center">${l} ${ti(k)}</span>`;
   return card('Calidad frente a sus pares', 'fundOverview', 'Todas tus acciones · toca una fila para ver su detalle · toca un encabezado para ordenar',
       `<div class="ptbl-wrap">${FundUI.overview(P, R, { cls: 'ptbl', sort: S.fsort })}</div>`) +
     `<div id="fundDetail" style="scroll-margin-top:110px"></div><div style="margin:4px 0 10px;overflow-x:auto">${segHTML('fsym', syms.map(x => [x, x]))}</div>` +
     card(`${esc(s)} · ${esc(it.name || '')}`, 'fundPeers', `KPIs de los últimos 12 meses frente a la mediana de sus pares${it.industry ? ' · ' + esc(it.industry) : ''}`,
       `<div class="ptbl-wrap">${FundUI.kpiTable(it, { cls: 'ptbl', sym: s, label })}</div>`) +
-    (T ? card('Ventas, utilidad y flujo de caja libre', 'fundChart', 'Por año fiscal', `<div class="chart-box"><canvas id="cFund"></canvas></div>`) +
-      card('Estado de resultados', 'fundIS', '4 años fiscales y últimos 12 meses', `<div class="ptbl-wrap">${T.is}</div>`) +
-      card('Balance', 'fundBS', 'Al cierre de cada año fiscal', `<div class="ptbl-wrap">${T.bs}</div>`) +
+    (T ? `<div style="display:flex;align-items:center;gap:6px;margin:14px 0 4px"><b style="font-size:15px">Estados financieros</b> ${ti('fundPer')}</div>${segHTML('fper', FundUI.PERIODS)}` +
+      card('Ventas, utilidad y flujo de caja libre', 'fundChart', FundUI.PERIODS.find(p => p[0] === S.fper)[1], `<div class="chart-box"><canvas id="cFund"></canvas></div>`) +
+      card('Estado de resultados', 'fundIS', S.fper === 'q' ? 'Últimos 5 trimestres' : S.fper === 'ytd' ? 'Año fiscal a la fecha vs año anterior' : '4 años fiscales y últimos 12 meses', `<div class="ptbl-wrap">${T.is}</div>`) +
+      card('Balance', 'fundBS', S.fper === 'q' ? 'Al cierre de cada trimestre' : S.fper === 'ytd' ? 'Cierre del año fiscal vs último trimestre' : 'Al cierre de cada año fiscal', `<div class="ptbl-wrap">${T.bs}</div>`) +
       card('Flujo de caja', 'fundCF', 'Caja generada, invertida y devuelta al accionista', `<div class="ptbl-wrap">${T.cf}</div>`)
       : `<div class="card"><p class="sub" style="margin:0">Sin estados financieros para ${esc(s)} (los ETFs no los tienen).</p></div>`) +
     `<p class="vsub" style="margin-top:10px">Datos de Yahoo Finance; se renuevan cada 12–24 h. Para bancos, aseguradoras y REITs algunos indicadores (margen bruto, deuda/patrimonio, payout) no son comparables con otras industrias.</p>`;
@@ -1366,7 +1367,7 @@ function drawView() {
       options: baseOpts({ yFmt: v => nf(v, 0), tipFmt: v => pct((v - 100) / 100, 1), ref: 100 }) });
 
   if (S.tab === 'cartera' && S.cv === 'fun' && window.FundUI && D.stmts) {
-    const c = FundUI.chartData(D.stmts[S.fsym]);
+    const c = FundUI.chartData(D.stmts[S.fsym], S.fper);
     if (c) draw('cFund', { type: 'bar', data: { labels: c.labels, datasets: [
       { label: 'Ventas', data: c.rev, backgroundColor: sc(0) }, { label: 'Utilidad neta', data: c.ni, backgroundColor: sc(1) },
       { label: 'Flujo de caja libre', data: c.fcf, backgroundColor: sc(2) }] },
