@@ -240,7 +240,7 @@ let D = null, charts = {}, nextAt = 0;
 const S = { perf: '6M', rates: '1A', credit: '1A', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', monitor: 'indice', port: '1A', pf: '0', comp: null, sim: null, simBase: null, simR: '1A', sort: { k: 'mv', d: -1 },
             projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000',
-            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '', fsym: '', fsort: { k: 'score', d: -1 }, fper: 'a' };
+            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '', fsym: '', fsort: { k: 'score', d: -1 }, fper: 'a', lvSym: '', lvAll: '0' };
 try { const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m; } catch (_) {}
 
 const nf = (v, d = 2) => v == null ? '—' : v.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -313,16 +313,22 @@ function techHTML() {
   return `<section id="tecnico"><div class="sec-head"><h2>Técnico</h2><p>Indicadores de trading de ${S.pf === '0' || PFS()[+S.pf] == null ? 'tus posiciones' : 'las posiciones de ' + esc(P.name)} · precios diarios · no son recomendaciones</p></div>
     <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,2.2fr)">
       <div class="card"><h3${ta('techRead')}>Lectura técnica</h3><p class="sub">Hechos destacados</p><ul class="insights">${techRead(rows0, total).join('')}</ul></div>
-      <div class="card"><h3>Indicadores por acción</h3><p class="sub">Haz clic en un encabezado para ordenar (otra vez para invertir)</p>
+      <div class="card"><h3>Indicadores por acción</h3><p class="sub">Clic en un encabezado para ordenar (otra vez para invertir) · clic en una fila para ver sus techos y soportes</p>
         <div class="tbl-wrap"><table class="t" id="techTbl"><thead><tr>${cols.map(([c, l]) => `<th data-tsort="${c}"${ta('tc_' + c)} class="${k === c ? 'sorted' : ''}">${l}${k === c ? (d > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>
-        ${rows.map(r => { const [tl, tc] = trendLab(r.trend), mc = r.macdCross; return `<tr><td><span class="sym">${esc(r.sym)}</span><span class="nm">${esc(r.name)}</span></td><td>${nf(r.price, 2)}</td>
+        ${rows.map(r => { const [tl, tc] = trendLab(r.trend), mc = r.macdCross; return `<tr data-lvsym="${esc(r.sym)}" style="cursor:pointer${r.sym === S.lvSym ? ';background:var(--surface-2)' : ''}"><td><span class="sym">${esc(r.sym)}</span><span class="nm">${esc(r.name)}</span></td><td>${nf(r.price, 2)}</td>
           ${hasExt ? `<td>${r.extO ? `<span class="${dir(r.extO.pct)}">${pct(r.extO.pct, 2)}</span> <small style="color:var(--muted)">${r.extO.lab}</small>` : '—'}</td>` : ''}
           <td><span class="pill ${tc}">${tl} ${r.trend}/5</span></td><td class="${r.rsi >= 70 ? 'down' : r.rsi <= 30 ? 'up' : ''}">${nf(r.rsi, 0)}</td>
           <td class="${dir(r.macdHist)}">${r.macdHist > 0 ? 'Positivo' : 'Negativo'}${mc && mc.days <= 5 ? ` <small>· cruce ${mc.up ? '↑' : '↓'} ${mc.days === 0 ? 'hoy' : mc.days + 'd'}</small>` : ''}</td>
           <td class="${r.pctB > 1 ? 'down' : r.pctB < 0 ? 'up' : ''}">${nf(r.pctB, 2)}</td><td>${pct(r.atrPct, 1, false)}</td><td>${f2(r.stop)}</td>
           <td>${r.risk != null ? usd(r.risk) + ` <small style="color:var(--muted)">${pct(r.risk / total, 1, false)}</small>` : '—'}</td>
           <td>${f2(r.sup20)}</td><td>${f2(r.res20)}</td><td class="${r.volRel >= 1.8 ? 'up' : ''}">${r.volRel != null ? nf(r.volRel, 2) + '×' : '—'}</td><td class="${dir(r.rs3m)}">${pct(r.rs3m, 1)}</td></tr>`; }).join('')}
-        </tbody></table></div></div></div></section>`;
+        </tbody></table></div></div></div>
+    ${(() => { const sym = rows0.some(r => r.sym === S.lvSym) ? S.lvSym : rows0[0].sym, V = window.FundUI && FundUI.levels(D, sym, S.lvAll === '1');
+      if (!V) return '';
+      return `<div class="card" style="margin-top:14px" id="lvCard"><div class="card-head"><div><h3${ta('levels')}>Techos y soportes · ${esc(sym)}</h3><p class="sub">Niveles técnicos sobre y bajo el precio actual · referencias, no predicciones</p></div>
+        <div style="display:flex;gap:8px;align-items:center">${segHTML('lvAll', [['0', 'Principales'], ['1', 'Todos (' + V.total + ')']])}
+        <select class="sel" id="lvSel">${rows0.map(r => `<option${r.sym === sym ? ' selected' : ''}>${esc(r.sym)}</option>`).join('')}</select></div></div>
+        <div class="tbl-wrap">${FundUI.levelsHTML(V, { cls: 't' })}</div></div>`; })()}</section>`;
 }
 function simOptions(avail, cand) {
   const qy = S.simFind.trim().toLowerCase(), by = {};
@@ -1553,6 +1559,8 @@ document.addEventListener('click', e => {
   if (fs) { const k = fs.dataset.fsort; S.fsort = { k, d: S.fsort.k === k ? -S.fsort.d : (k === 'sym' ? 1 : -1) }; render(); return; }
   const fy = e.target.closest('tr[data-fsym]');
   if (fy) { S.fsym = fy.dataset.fsym; render(); const el = $('#fundDetail'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  const lvr = e.target.closest('tr[data-lvsym]');
+  if (lvr) { S.lvSym = lvr.dataset.lvsym; render(); const el = $('#lvCard'); if (el) el.scrollIntoView({ block: 'nearest' }); return; }
   const ts = e.target.closest('#techTbl th[data-tsort]');
   if (ts) { const k = ts.dataset.tsort; S.tsort = { k, d: S.tsort.k === k ? -S.tsort.d : (k === 'sym' ? 1 : -1) }; render(); return; }
   const th = e.target.closest('#holdTbl th[data-sort]');
@@ -1573,6 +1581,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'compSel') { S.comp = e.target.value; render(); }
   if (e.target.id === 'nsymSel') { S.nsym = e.target.value; render(); }
   if (e.target.id === 'fsymSel') { S.fsym = e.target.value; render(); }
+  if (e.target.id === 'lvSel') { S.lvSym = e.target.value; render(); }
   if (e.target.classList.contains('simAmt')) { S.sim[e.target.dataset.sym] = Math.max(0, +e.target.value || 0); render(); }
   if (e.target.id === 'projAporte' || e.target.id === 'projMeta') {
     S[e.target.id] = String(Math.max(0, +e.target.value || 0));

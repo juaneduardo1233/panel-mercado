@@ -1065,9 +1065,64 @@ def build_technicals(syms, daily, quotes):
             "sup20": clean(l.iloc[-20:].min()), "res20": clean(h.iloc[-20:].max()),
             "volRel": clean(v.iloc[-1] / vol20, 2) if vol20 and pd.notna(v.iloc[-1]) and vol20 > 0 else None,
             "rs3m": clean(rs3, 4), "cross": gc, "trend": int(trend),
+            "levels": _levels(f, c, h, l, px, atr, ma50.iloc[-1], ma200.iloc[-1], up_b.iloc[-1], lo_b.iloc[-1]),
         }
     log(f"Indicadores técnicos: {len(out)} acciones")
     return out
+
+
+def _levels(f, c, h, l, px, atr, ma50, ma200, bb_up, bb_lo):
+    """Techos (resistencias) y soportes que suelen usar los traders. Cada nivel: precio, tipo, nombre y fuerza (1–3)."""
+    out = []
+    add = lambda p, kind, name, st=1: out.append({"p": clean(p), "k": kind, "n": name, "s": st}) if p and p > 0 and pd.notna(p) else None
+    # 1) pivotes clásicos de la última sesión completa (la barra de hoy está incompleta si el mercado no ha cerrado)
+    now = datetime.now(NY)
+    i = -2 if (f.index[-1].date() >= now.date() and (now.hour * 60 + now.minute) < 960) else -1
+    H, L, C = h.iloc[i], l.iloc[i], c.iloc[i]
+    P = (H + L + C) / 3
+    add(P, "piv", "Pivote diario (P)")
+    add(2 * P - L, "piv", "Pivote R1"); add(P + (H - L), "piv", "Pivote R2"); add(H + 2 * (P - L), "piv", "Pivote R3")
+    add(2 * P - H, "piv", "Pivote S1"); add(P - (H - L), "piv", "Pivote S2"); add(L - 2 * (H - P), "piv", "Pivote S3")
+    # 2) máximos y mínimos de giro (swing) del último año, agrupados si están a menos de 1,5%
+    hh, ll = h.iloc[-250:].values, l.iloc[-250:].values
+    sw = []
+    for j in range(5, len(hh) - 5):
+        if hh[j] == max(hh[j - 5:j + 6]):
+            sw.append(hh[j])
+        if ll[j] == min(ll[j - 5:j + 6]):
+            sw.append(ll[j])
+    sw.sort()
+    groups = []
+    for v in sw:
+        if groups and v <= groups[-1][-1] * 1.015:
+            groups[-1].append(v)
+        else:
+            groups.append([v])
+    for g in groups:
+        n = len(g)
+        add(sum(g) / n, "swing", f"Zona de giro del último año · {n} {'toque' if n == 1 else 'toques'}", 3 if n >= 3 else 2 if n == 2 else 1)
+    # 3) extremos de 52 semanas y Fibonacci del rango anual
+    hi, lo = h.iloc[-252:].max(), l.iloc[-252:].min()
+    add(hi, "ext", "Máximo de 52 semanas", 3); add(lo, "ext", "Mínimo de 52 semanas", 3)
+    rng = hi - lo
+    if rng > 0:
+        for r in (0.236, 0.382, 0.5, 0.618, 0.786):
+            add(hi - rng * r, "fib", f"Fibonacci {nf_es(r * 100)}% (retroceso)", 2 if r in (0.382, 0.618) else 1)
+        for r in (1.272, 1.618):
+            add(lo + rng * r, "fib", f"Fibonacci {nf_es(r * 100)}% (extensión)", 2)
+    # 4) medias móviles y bandas de Bollinger (niveles dinámicos)
+    add(ma50, "ma", "Media móvil 50 días", 2); add(ma200, "ma", "Media móvil 200 días", 3)
+    add(bb_up, "bb", "Banda de Bollinger superior"); add(bb_lo, "bb", "Banda de Bollinger inferior")
+    # 5) objetivos por volatilidad (múltiplos del ATR desde el precio actual)
+    if atr:
+        for m in (1, 2, 3):
+            add(px + m * atr, "atr", f"+{m} ATR (movimiento de {m} {'día normal' if m == 1 else 'días normales'})")
+            add(px - m * atr, "atr", f"−{m} ATR")
+    return sorted(out, key=lambda x: -x["p"])
+
+
+def nf_es(v):
+    return f"{v:.1f}".replace(".", ",").replace(",0", "")
 
 
 def extended_hours(syms):

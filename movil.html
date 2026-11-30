@@ -345,7 +345,7 @@ const sc = i => css(SERIES[i]);
 let D = null, charts = {}, nextAt = 0, sheetMode = null;
 const S = { tab: 'hoy', mk: 'indices', perf: '1M', rates: '6M', credit: '6M', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', corrSym: '^GSPC', monitor: 'indice', port: '1A', pf: '0', cv: 'res', sim: null, simBase: null, simR: '1A', sort: 'mv', sigF: 'all',
-            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '', fsym: '', fsort: { k: 'score', d: -1 }, fper: 'a' };
+            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '', fsym: '', fsort: { k: 'score', d: -1 }, fper: 'a', lv: 'main', lvChart: false };
 try {
   const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m;
   const t = localStorage.getItem('movil-tab'); if (t) S.tab = t;
@@ -526,6 +526,21 @@ const refLine = {
     ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke(); ctx.restore();
   }
 };
+const hLines = {
+  id: 'hLines',
+  afterDatasetsDraw(c, _, o) {
+    if (!o || !o.lines || !o.lines.length) return;
+    const { left, right, top, bottom } = c.chartArea, ctx = c.ctx;
+    ctx.save(); ctx.font = '10.5px system-ui, sans-serif'; ctx.textAlign = 'left';
+    for (const L of o.lines) {
+      const y = c.scales.y.getPixelForValue(L.y); if (y < top || y > bottom) continue;
+      ctx.strokeStyle = L.color; ctx.globalAlpha = .85; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+      ctx.setLineDash([]); ctx.fillStyle = L.color; ctx.fillText(L.label, left + 4, y - 3);
+    }
+    ctx.restore();
+  }
+};
 function baseOpts({ yFmt = v => nf(v, 1), tipFmt, ref = null, min, max, legend = true, xTicks = 4 } = {}) {
   const ink2 = css('--ink-2'), muted = css('--muted'), grid = css('--grid');
   return {
@@ -559,7 +574,7 @@ function draw(id, cfg) {
   const el = document.getElementById(id);
   if (!el) return;
   if (charts[id]) charts[id].destroy();
-  cfg.plugins = [crosshair, refLine];
+  cfg.plugins = [crosshair, refLine, hLines];
   charts[id] = new Chart(el, cfg);
 }
 const shortDate = d => { const [y, m, dd] = d.split('-'); return `${dd}-${m}-${y.slice(2)}`; };
@@ -1432,6 +1447,7 @@ function assetSheet(s) {
   openSheet(`<div class="sh-head"><div><h3>${esc(x.name)}</h3><small>${esc(s.replace('^', ''))}${h ? ' · ' + esc(h.sector) : ''} · ${x.time} NY</small></div>
       <button class="close" data-close aria-label="Cerrar">✕</button></div>
     <div class="sh-price">${fmtPrice(s, x.price)} <span class="${inv ? dir(-x.chgPct) : dir(x.chgPct)}" style="font-size:16px;font-weight:620">${arrow(x.chgPct)}${chgTxt(s, x)}</span></div>
+    ${D.tech && D.tech[s] && D.tech[s].levels ? `<button class="sortdir" data-golv style="margin:8px 0 2px;color:var(--accent);font-weight:600">Techos y soportes ›</button>` : ''}
     ${(() => { const e = extOf(s); return e ? `<div style="font-size:13.5px;color:var(--ink-2);margin-top:2px">${e.lab === 'Pre' ? 'Pre-mercado' : 'Post-mercado'}: <b>${usd(e.px)}</b> <span class="${dir(e.pct)}">${pct(e.pct, 2)}</span> <span style="color:var(--muted)">· ${esc(e.time || '')}</span> ${ti('ext')}</div>` : ''; })()}
     ${TIPS[s] ? `<p class="sh-text" style="font-size:13.5px;margin:6px 0 10px">${esc(TIPS[s])}</p>` : '<div style="height:10px"></div>'}
     ${segHTML('aRange', ranges)}
@@ -1448,6 +1464,11 @@ function assetSheet(s) {
         ${kv('Peso', pct(h.weight, 1, false))}${kv('Riesgo ' + ti('riskContrib'), pct(h.riskContrib, 1, false), h.riskContrib > h.weight * 1.4 ? 'down' : '')}${kv('Beta', nf(h.beta, 2))}
         ${kv('Volatilidad', pct(h.vol, 0, false))}${kv('ρ Petróleo', nf(h.corrOil, 2))}${kv('ρ Tasa 10Y', nf(h.corrRates, 2))}</div>
       ${e ? `<div class="callout">Retorno esperado a 10 años: <b>${pct(e.er, 1, false)}</b> anual = dividendo ${pct(e.dy, 1, false)} + crecimiento ${pct(e.g10, 1)} + ajuste de múltiplo ${pct(e.rerate, 1)}${e.pe ? ` (P/U ${nf(e.pe, 1)}x)` : ''}. <span style="color:var(--muted)">${esc(e.method)}</span></div>` : ''}` : ''}
+    ${(() => { const V = window.FundUI && FundUI.levels(D, s, S.lv === 'all'); if (!V) return '';
+      return `<div class="sh-sec" id="lvSec" style="display:flex;gap:6px;align-items:center;scroll-margin-top:10px">Techos y soportes ${ti('levels')}</div>
+      <div style="display:flex;gap:6px;align-items:center;margin:6px 0">${segHTML('lv', [['main', 'Principales'], ['all', 'Todos (' + V.total + ')']])}<button class="sortdir" data-lvchart style="margin-bottom:10px">${S.lvChart ? 'Quitar del gráfico' : 'Ver en el gráfico'}</button></div>
+      <div class="card" style="padding:0 14px 6px"><div class="ptbl-wrap" style="margin:0 -14px">${FundUI.levelsHTML(V, { cls: 'ptbl' })}</div></div>
+      <p class="sh-text" style="font-size:12px;color:var(--muted);margin:6px 0 0">Referencias técnicas calculadas con precios diarios; no son predicciones ni recomendaciones.</p>`; })()}
     ${(() => { const t = D.tech && D.tech[s]; if (!t) return ''; const [tl, tc] = trendLab(t.trend), mc = t.macdCross;
       return `<div class="sh-sec" style="display:flex;gap:6px;align-items:center">Lectura técnica ${ti('tech')}</div>
       <div class="kv">${kv('Tendencia', `<span class="pill ${tc}">${tl} ${t.trend}/5</span>`)}${kv('MACD', `<span class="${dir(t.macdHist)}">${t.macdHist > 0 ? 'Positivo' : 'Negativo'}</span>`)}${kv('%B Bollinger', nf(t.pctB, 2))}
@@ -1468,7 +1489,17 @@ function drawAsset() {
   const g = q(s).group;
   const fmt = v => g === 'tasa' ? nf(v, 2) + '%' : fmtPrice(s, v);
   draw('cAsset', { type: 'line', data: { labels, datasets: [lineDS(q(s).name, data, col, { fill: true, backgroundColor: rgba(col.startsWith('#') ? col : '#0ca30c', .10) })] },
-    options: baseOpts({ yFmt: fmt, ref: r === '1D' ? base : null, legend: false }) });
+    options: (() => { const o = baseOpts({ yFmt: fmt, ref: r === '1D' ? base : null, legend: false });
+      const V = S.lvChart && window.FundUI && FundUI.levels(D, s, false);
+      if (V) { const vals = data.filter(v => v != null), strong = a => a.s >= 2 || a.conf >= 2 || a.k === 'an' || a.k === 'ext';
+        // solo niveles relevantes y separados al menos 3% entre sí, para que las etiquetas no se encimen
+        const spaced = arr => arr.filter(strong).reduce((o, a) => (o.length < 3 && (!o.length ? Math.abs(a.d) > 0.004 : Math.abs(a.p / o[o.length - 1].p - 1) >= 0.03) ? [...o, a] : o), []);
+        const up = spaced(V.up), dn = spaced(V.dn);
+        o.plugins.hLines = { lines: [...up.map(a => ({ y: a.p, color: css('--down'), label: `${nf(a.p, 2)} · ${a.n.split(' · ')[0].replace('Zona de giro del último año', 'Zona de giro')}` })),
+                                     ...dn.map(a => ({ y: a.p, color: css('--up'), label: `${nf(a.p, 2)} · ${a.n.split(' · ')[0].replace('Zona de giro del último año', 'Zona de giro')}` }))] };
+        const ys = [...vals, ...up.map(a => a.p), ...dn.map(a => a.p)];
+        o.scales.y.min = Math.min(...ys) * 0.995; o.scales.y.max = Math.max(...ys) * 1.005; }
+      return o; })() });
 }
 
 /* ------------------------------------------------------------------ eventos */
@@ -1482,6 +1513,7 @@ document.addEventListener('click', e => {
   if (b) {
     const key = b.parentElement.dataset.key;
     S[key] = b.dataset.v;
+    if (key === 'lv') { const sc = $('#sheet').scrollTop; assetSheet(S.aSym); $('#sheet').scrollTop = sc; return; }
     if (key === 'aRange') { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawAsset(); return; }
     render(key !== 'mk');
     return;
@@ -1491,6 +1523,8 @@ document.addEventListener('click', e => {
   const fy = e.target.closest('[data-fsym]');
   if (fy) { S.fsym = fy.dataset.fsym; render(); const el = $('#fundDetail'); if (el) el.scrollIntoView({ behavior: 'smooth' }); return; }
   if (e.target.closest('[data-nall]')) { S.nall = !S.nall; render(); return; }
+  if (e.target.closest('[data-golv]')) { const el = $('#lvSec'), sh = $('#sheet'); if (el) sh.scrollTo({ top: el.getBoundingClientRect().top - sh.getBoundingClientRect().top + sh.scrollTop - 12 }); return; }
+  if (e.target.closest('[data-lvchart]')) { S.lvChart = !S.lvChart; const sc = $('#sheet').scrollTop; assetSheet(S.aSym); $('#sheet').scrollTop = sc; return; }
   const sk = e.target.closest('[data-sortk]');
   if (sk) { const c = sk.dataset.sortk; if (S.sort === c) S.sortDir = -S.sortDir; else { S.sort = c; S.sortDir = c === 'sym' ? 1 : -1; } render(); return; }
   if (e.target.closest('[data-sortdir]')) { S.sortDir = -S.sortDir; render(); return; }

@@ -32,6 +32,7 @@
     fundCF: 'Flujo de caja: la caja real que genera la operación, lo que invierte (capex) y lo que devuelve a los accionistas (recompras y dividendos). FCF = flujo operativo − capex. Conversión = FCF ÷ utilidad neta: cerca o sobre 100% indica utilidades de buena calidad.',
     fundChart: 'Ventas, utilidad neta y flujo de caja libre del período elegido.',
     fundPer: 'Anual = últimos 4 años fiscales y últimos 12 meses. Trimestral = últimos 5 trimestres (con crecimiento frente al trimestre anterior y, el último, frente al mismo trimestre del año anterior). Año a la fecha = lo que va del año fiscal frente al mismo período del año anterior. Las empresas publican resultados por trimestre, no por mes.',
+    levels: 'Niveles de precio donde históricamente la acción tendió a frenar (techos o resistencias, sobre el precio) o a rebotar (soportes, bajo el precio). Tipos: zonas de giro = máximos y mínimos del último año donde el precio cambió de dirección (más toques = más fuerte); máximo/mínimo de 52 semanas; Fibonacci = retrocesos del rango anual (38,2%, 50%, 61,8%) y extensiones sobre el máximo (127,2%, 161,8%); medias de 50 y 200 días; bandas de Bollinger; pivotes diarios (P, R1–R3, S1–S3, calculados con el máximo, mínimo y cierre de la última sesión, muy usados en trading intradía); ±ATR = movimientos de 1 a 3 días normales; y precios objetivo de analistas. "Zona fuerte" = coinciden varios tipos de nivel a menos de 1%. Son referencias técnicas, no predicciones.',
     fundOverview: 'Resumen de calidad de cada acción frente a la mediana de sus pares. Verde = mejor que sus pares; rojo = peor. Toca una fila para ver su detalle.',
   };
   const fmtK = (v, f) => v == null ? '—' : f === 'pct' ? pct(v, 1, false).replace(/^/, v < 0 ? '' : '') : nf(v, f === 'x' ? 2 : 2) + (f === 'x' ? '×' : '');
@@ -156,6 +157,37 @@
   }
   const PERIODS = [['a', 'Anual'], ['q', 'Trimestral'], ['ytd', 'Año a la fecha']];
 
+
+  // ---- techos y soportes (trading): niveles del motor + objetivos de analistas, con confluencias
+  const LV_KIND = { swing: 'Giro', ext: '52 sem.', fib: 'Fibonacci', ma: 'Media móvil', bb: 'Bollinger', atr: 'ATR', piv: 'Pivote', an: 'Analistas' };
+  function levels(D, s, all) {
+    const t = D.tech && D.tech[s], q = D.quotes && D.quotes[s], px = q && q.price;
+    if (!t || !t.levels || !px) return null;
+    const L = t.levels.map(x => ({ ...x }));
+    const it = D.research && D.research.items && D.research.items[s];
+    if (it) { if (it.target) L.push({ p: it.target, k: 'an', n: 'Precio objetivo promedio de analistas', s: 2 });
+      if (it.targetHi) L.push({ p: it.targetHi, k: 'an', n: 'Precio objetivo más alto de analistas', s: 1 });
+      if (it.targetLo) L.push({ p: it.targetLo, k: 'an', n: 'Precio objetivo más bajo de analistas', s: 1 }); }
+    // confluencia: cuántos niveles de OTRO tipo caen a menos de 1% (zona más relevante)
+    // confluencia: cuántos tipos de nivel ESTRUCTURAL distintos (giros, 52 sem., Fibonacci, medias, analistas) caen a menos de 1%;
+    // pivotes, ATR y Bollinger se calculan desde el precio de hoy, así que no cuentan como confirmación
+    const STRUCT = new Set(['swing', 'ext', 'fib', 'ma', 'an']);
+    L.forEach(a => { a.conf = new Set(L.filter(b => b !== a && b.k !== a.k && STRUCT.has(b.k) && Math.abs(b.p / a.p - 1) < 0.01).map(b => b.k)).size; a.d = a.p / px - 1; });
+    const keep = a => all || a.k === 'an' || (STRUCT.has(a.k) && (a.s >= 2 || a.conf >= 1)) || (a.k === 'piv' && /R1|S1/.test(a.n)) || (a.k === 'atr' && /^[+−]1 ATR/.test(a.n));
+    const up = L.filter(a => a.p > px * 1.001 && keep(a)).sort((a, b) => a.p - b.p);
+    const dn = L.filter(a => a.p < px * 0.999 && keep(a)).sort((a, b) => b.p - a.p);
+    return { px, up: up.slice(0, all ? 99 : 7), dn: dn.slice(0, all ? 99 : 6), total: L.length };
+  }
+  function levelsHTML(V, o) {
+    const row = a => `<tr><td><b>${nf(a.p, 2)}</b></td><td class="${a.d > 0 ? 'up' : 'down'}">${pct(a.d, 1)}</td>
+      <td style="white-space:normal;text-align:left;font-size:12.5px">${esc(a.n)}${a.conf >= 2 ? ' <span class="pill up" title="Coinciden varios tipos de nivel">zona fuerte</span>' : a.conf === 1 ? ' <span class="pill">confluencia</span>' : ''}</td></tr>`;
+    const tbl = (title, arr) => `<tr><td colspan="3" style="text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding-top:12px">${title}</td></tr>${arr.length ? arr.map(row).join('') : '<tr><td colspan="3" style="text-align:left;color:var(--muted)">—</td></tr>'}`;
+    return `<table class="${o.cls}"><thead><tr><th>Precio</th><th>Distancia</th><th style="text-align:left">Nivel</th></tr></thead><tbody>
+      ${tbl('Techos / resistencias (más cercano primero)', V.up)}
+      <tr><td style="text-align:left"><b>${nf(V.px, 2)}</b></td><td>—</td><td style="text-align:left"><span class="pill">Precio actual</span></td></tr>
+      ${tbl('Soportes (más cercano primero)', V.dn)}</tbody></table>`;
+  }
+
   // resumen de calidad de todas las posiciones frente a sus pares
   const OV = [['roe', 'ROE', 1, 'pct'], ['pm', 'Margen neto', 1, 'pct'], ['revG', 'Crec. ventas', 1, 'pct'], ['de', 'Deuda/patr.', -1, 'x'],
               ['fcfY', 'FCF yield', 1, 'pct'], ['fpe', 'P/U esp.', -1, 'x']];
@@ -175,5 +207,5 @@
         ${OV.map(([c, , b, f]) => `<td class="${vs(r[c], r.it.kpiMed[c], b)}">${fmtK(r[c], f)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
 
-  window.FundUI = { KPI, DEF, kpiTable, stmt, chartData, overview, money, PERIODS };
+  window.FundUI = { KPI, DEF, kpiTable, stmt, chartData, overview, money, PERIODS, levels, levelsHTML };
 })();
