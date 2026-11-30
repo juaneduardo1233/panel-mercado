@@ -1,7 +1,7 @@
 // Service worker de la app móvil: guarda la interfaz para abrirla sin conexión
 // y la última copia de data.js para mostrar los últimos datos conocidos.
-const CACHE = 'panel-mercado-v7';
-const SHELL = ['./movil.html', './sim.js', './unlock.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
+const CACHE = 'panel-mercado-v8';
+const SHELL = ['./movil.html', './sim.js', './fund.js', './unlock.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'];
 
 self.addEventListener('install', e => {

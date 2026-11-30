@@ -837,6 +837,13 @@ def build(cfg):
         log(f"indicadores técnicos no disponibles: {e}")
         tech = None
     ext = extended_hours(eq_syms)
+    eq_only = [s for s in eq_syms if research and s in research["items"]]
+    try:
+        stmts = build_statements(eq_only)
+        fix_fcf_yield(research, stmts)
+    except Exception as e:
+        log(f"estados financieros no disponibles: {e}")
+        stmts = None
 
     # ---- series para gráficos (2 años, alineadas)
     series = {s: series_list(df[s], 4) for s in df.columns}
@@ -877,9 +884,119 @@ def build(cfg):
         "research": research,
         "sim": sim,
         "tech": tech,
+        "stmts": stmts,
         "ext": ext,
         "news": build_news(list(dict.fromkeys(h["sym"] for h in every)), names),
     }
+
+
+# ---------------------------------------------------------------- estados financieros
+STMT_CACHE = os.path.join(BASE, "statements.json")
+STMT_TTL = 24 * 3600
+STMT_TYPES = {
+    "is": ["TotalRevenue", "GrossProfit", "OperatingIncome", "EBITDA", "NetIncome", "DilutedEPS", "InterestExpense"],
+    "bs": ["TotalAssets", "TotalLiabilitiesNetMinorityInterest", "StockholdersEquity", "CashAndCashEquivalents",
+           "TotalDebt", "CurrentAssets", "CurrentLiabilities", "InvestedCapital"],
+    "cf": ["OperatingCashFlow", "CapitalExpenditure", "FreeCashFlow", "RepurchaseOfCapitalStock", "CashDividendsPaid"],
+}
+
+
+def _statement(sym, crumb):
+    names = [t for v in STMT_TYPES.values() for t in v]
+    types = ",".join(["annual" + t for t in names] + ["trailing" + t for t in STMT_TYPES["is"] + STMT_TYPES["cf"]]
+                     + ["quarterlyTotalRevenue", "quarterlyNetIncome"])
+    r = session.get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{quote(sym)}",
+                    params={"type": types, "period1": int(time.time()) - 6 * 365 * 86400, "period2": int(time.time()),
+                            "crumb": crumb}, timeout=20)
+    r.raise_for_status()
+    raw = {}
+    for x in r.json()["timeseries"]["result"]:
+        t = x["meta"]["type"][0]
+        raw[t] = {i["asOfDate"]: i["reportedValue"]["raw"] for i in (x.get(t) or []) if i and i.get("reportedValue")}
+    years = sorted({d for t in names for d in raw.get("annual" + t, {})})[-4:]
+    if not years:
+        return None
+    out = {"years": years}
+    for sec, ts in STMT_TYPES.items():
+        out[sec] = {t: [raw.get("annual" + t, {}).get(y) for y in years] for t in ts}
+        if sec != "bs":  # últimos 12 meses (TTM), si es más reciente que el último año fiscal
+            ttm = {t: (sorted(raw.get("trailing" + t, {}).items())[-1] if raw.get("trailing" + t) else None) for t in ts}
+            d = max((v[0] for v in ttm.values() if v), default=None)
+            if d and d > years[-1]:
+                out[sec + "Ttm"] = {t: (v[1] if v and v[0] == d else None) for t, v in ttm.items()}
+                out["ttmDate"] = d
+    q = sorted(raw.get("quarterlyTotalRevenue", {}))[-5:]
+    out["q"] = {"dates": q, "rev": [raw["quarterlyTotalRevenue"].get(d) for d in q],
+                "ni": [raw.get("quarterlyNetIncome", {}).get(d) for d in q]}
+    return out
+
+
+def _ttm_fcf(sym, crumb):
+    r = session.get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{quote(sym)}",
+                    params={"type": "trailingFreeCashFlow,annualFreeCashFlow", "period1": int(time.time()) - 3 * 365 * 86400,
+                            "period2": int(time.time()), "crumb": crumb}, timeout=15)
+    r.raise_for_status()
+    best = None
+    for x in r.json()["timeseries"]["result"]:
+        t = x["meta"]["type"][0]
+        for i in x.get(t) or []:
+            if i and i.get("reportedValue") and (best is None or i["asOfDate"] > best[0]):
+                best = (i["asOfDate"], i["reportedValue"]["raw"])
+    return best[1] if best else None
+
+
+def fix_fcf_yield(research, stmts):
+    """FCF yield = flujo de caja libre de 12 meses ÷ capitalización, para la acción y sus pares (Yahoo entrega un FCF
+    "apalancado" poco comparable en su resumen)."""
+    if not research:
+        return
+    cache = _load_json(STMT_CACHE, {})
+    fc = cache.get("_fcf", {})
+    peers = {p["sym"] for it in research["items"].values() for p in it.get("peers", [])}
+    syms = set(research["items"]) | peers
+    need = [x for x in syms if x not in fc or time.time() - fc[x][0] > STMT_TTL]
+    if need:
+        try:
+            crumb = yahoo_crumb()
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for x, v in zip(need, ex.map(lambda x: _safe(_ttm_fcf, x, crumb), need)):
+                    if v is not None and v != []:
+                        fc[x] = [time.time(), v]
+            cache = _load_json(STMT_CACHE, {})
+            cache["_fcf"] = fc
+            with open(STMT_CACHE, "w", encoding="utf-8") as f:
+                json.dump(cache, f)
+        except Exception as e:
+            log(f"FCF de pares no disponible ({e})")
+    mc = _load_json(RESEARCH_CACHE, {})
+    cap = lambda x: (mc.get(x, {}).get("d") or {}).get("mcap")
+    usd_rep = lambda x: ((mc.get(x, {}).get("d") or {}).get("cur") or "USD") == "USD"  # FCF en otra moneda (p. ej. TSM en TWD)
+    fy = lambda x: clean(fc[x][1] / cap(x), 4) if x in fc and cap(x) and usd_rep(x) else None
+    for sym, it in research["items"].items():
+        it["kpi"]["fcfY"] = fy(sym)
+        vals = [fy(p["sym"]) for p in it.get("peers", [])]
+        it["kpiMed"]["fcfY"] = clean(_median(vals), 4)
+        it["kpiN"]["fcfY"] = sum(v is not None for v in vals)
+
+
+def build_statements(syms):
+    """Estados financieros anuales (4 años + últimos 12 meses) de las acciones. Caché de 24 h."""
+    cache = _load_json(STMT_CACHE, {})
+    now = time.time()
+    need = [s for s in syms if s not in cache or now - cache[s].get("t", 0) > STMT_TTL]
+    if need:
+        try:
+            crumb = yahoo_crumb()
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                for s, v in zip(need, ex.map(lambda s: _safe(_statement, s, crumb), need)):
+                    if v:
+                        cache[s] = {"t": now, "d": v}
+            with open(STMT_CACHE, "w", encoding="utf-8") as f:
+                json.dump(cache, f)
+            log(f"Estados financieros: {sum(1 for s in need if s in cache and cache[s]['t'] == now)}/{len(need)} actualizados")
+        except Exception as e:
+            log(f"Estados financieros no disponibles ({e}); se usa la última copia")
+    return {s: cache[s]["d"] for s in syms if s in cache and isinstance(cache[s], dict) and "d" in cache[s]}
 
 
 # ---------------------------------------------------------------- trading
@@ -1413,6 +1530,9 @@ def build_sim_candidates(pfs, df, quotes):
 # comparables con pares (market research) y valor justo con un modelo descontado (model builder).
 RESEARCH_CACHE = os.path.join(BASE, "research.json")
 RESEARCH_TTL = 12 * 3600
+RESEARCH_VER = 2       # sube cuando se agregan campos: obliga a renovar la caché
+# KPIs comparados con la mediana de los pares (misma industria/sector cuando es posible)
+KPI_KEYS = ("gm", "om", "pm", "ebm", "roe", "roa", "revG", "epsG", "de", "cr", "fcfY", "fpe", "evEbitda", "pb", "dy", "payout")
 ERP = 0.05             # prima por riesgo de acciones sobre el Tesoro 10Y
 TERM_G = 0.04          # crecimiento de las utilidades a perpetuidad (año 11 en adelante)
 HOLD_MODULES = "price,summaryDetail,defaultKeyStatistics,financialData,assetProfile,calendarEvents,earnings,earningsTrend"
@@ -1443,7 +1563,18 @@ def _parse_summary(x):
         "target": _raw(fd.get("targetMeanPrice")), "targetLo": _raw(fd.get("targetLowPrice")),
         "targetHi": _raw(fd.get("targetHighPrice")), "analysts": _raw(fd.get("numberOfAnalystOpinions")),
         "rec": fd.get("recommendationKey"),
+        # calidad y solidez financiera (últimos 12 meses)
+        "roa": _raw(fd.get("returnOnAssets")), "ebm": _raw(fd.get("ebitdaMargins")),
+        "de": (_raw(fd.get("debtToEquity")) / 100) if _raw(fd.get("debtToEquity")) is not None else None,
+        "cr": _raw(fd.get("currentRatio")), "qr": _raw(fd.get("quickRatio")),
+        "fcf": _raw(fd.get("freeCashflow")), "ocf": _raw(fd.get("operatingCashflow")),
+        "cash": _raw(fd.get("totalCash")), "debt": _raw(fd.get("totalDebt")),
+        "pb": _raw(ks.get("priceToBook")), "evRev": _raw(ks.get("enterpriseToRevenue")),
+        "dy": _raw(sd.get("dividendYield")), "payout": _raw(sd.get("payoutRatio")),
+        "cur": fd.get("financialCurrency"),
     }
+    if out.get("fcf") is not None and out.get("mcap"):
+        out["fcfY"] = out["fcf"] / out["mcap"]
     # resultados: próxima fecha, consenso e historial de sorpresas (con fecha real de publicación)
     ce = (x.get("calendarEvents") or {}).get("earnings") or {}
     if ce:
@@ -1472,7 +1603,8 @@ def research_data(syms):
     except Exception:
         cache = {}
     now = time.time()
-    stale = lambda s, full: s not in cache or now - cache[s].get("t", 0) > RESEARCH_TTL or (full and not cache[s].get("full"))
+    stale = lambda s, full: (s not in cache or now - cache[s].get("t", 0) > RESEARCH_TTL or (full and not cache[s].get("full"))
+                             or cache[s].get("v") != RESEARCH_VER)
     need = [s for s in syms if stale(s, True)]
     if need:
         try:
@@ -1488,7 +1620,7 @@ def research_data(syms):
                         p = session.get(f"https://query1.finance.yahoo.com/v6/finance/recommendationsbysymbol/{quote(s)}",
                                         timeout=20).json()["finance"]["result"][0]["recommendedSymbols"]
                         d["peers"] = [x["symbol"] for x in p][:MAX_PEERS]
-                    return s, {"t": now, "full": full, "d": d}
+                    return s, {"t": now, "full": full, "d": d, "v": RESEARCH_VER}
                 except Exception:
                     return s, None
 
@@ -1595,6 +1727,10 @@ def build_research(syms, df, quotes):
         it["peers"] = [{"sym": p, "name": data[p].get("name"), **{k: clean(data[p].get(k), 4) for k in keys}}
                        for p in peers]
         it["peerMed"] = {k: clean(_median([data[p].get(k) for p in peers]), 4) for k in keys}
+        it["kpi"] = {k: clean(d.get(k), 4) for k in KPI_KEYS}
+        it["kpiMed"] = {k: clean(_median([data[p].get(k) for p in peers]), 4) for k in KPI_KEYS}
+        it["kpiN"] = {k: sum(1 for p in peers if data[p].get(k) is not None) for k in KPI_KEYS}
+        it["cur"] = d.get("cur") or "USD"
         # --- valor justo
         fv = fair_value(d, rf)
         if "fv" in fv and price:

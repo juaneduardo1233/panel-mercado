@@ -15,6 +15,7 @@ fundamentals.json
 research.json
 profiles.json
 news.json
+statements.json
 site/
 # entorno local
 .venv/

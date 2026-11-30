@@ -44,6 +44,7 @@ jobs:
             research.json
             profiles.json
             news.json
+            statements.json
           key: datos-${{ github.run_id }}
           restore-keys: datos-
 

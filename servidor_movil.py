@@ -16,7 +16,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-ALLOW = {"movil.html", "data.js", "sim.js", "unlock.js", "manifest.webmanifest", "sw.js",
+ALLOW = {"movil.html", "data.js", "sim.js", "fund.js", "unlock.js", "manifest.webmanifest", "sw.js",
          "icon-192.png", "icon-512.png", "apple-touch-icon.png"}
 
 
@@ -42,7 +42,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         # data.js cambia cada 2 minutos: nunca desde caché del navegador
-        if self.path.startswith(("/data.js", "/sw.js", "/sim.js", "/movil.html")):
+        if self.path.startswith(("/data.js", "/sw.js", "/sim.js", "/fund.js", "/movil.html")):
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
 

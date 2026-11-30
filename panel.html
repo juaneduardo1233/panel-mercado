@@ -6,6 +6,7 @@
 <title>Panel de Mercado</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="sim.js"></script>
+<script src="fund.js"></script>
 <script src="unlock.js"></script>
 <style>
 :root {
@@ -152,6 +153,7 @@ table.t th:first-child, table.t td:first-child { text-align: left; }
 table.t td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 table.t tr:hover td { background: var(--surface-2); }
 table.t th.sorted { color: var(--ink); }
+table.t td b + small { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .sym { font-weight: 620; } .nm { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .wbar { display: inline-block; height: 6px; border-radius: 3px; background: var(--s1); vertical-align: middle; margin-right: 6px; }
 .range52 { position: relative; display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: var(--grid); vertical-align: middle; }
@@ -214,7 +216,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; border-top: 1px
     <nav class="jump">
       <a href="#senales">Señales</a><a href="#indices">Índices</a><a href="#tasas">Tasas</a>
       <a href="#credito">Crédito y volatilidad</a><a href="#energia">Energía vs tech</a>
-      <a href="#correlaciones">Correlaciones</a><a href="#monitor">Monitor</a><a href="#cartera">Mi cartera</a><a href="#tecnico">Técnico</a><a href="#analisis">Análisis</a><a href="#noticias">Noticias</a><a href="#simulador">Simulador</a><a href="#proyeccion">Proyección</a>
+      <a href="#correlaciones">Correlaciones</a><a href="#monitor">Monitor</a><a href="#cartera">Mi cartera</a><a href="#tecnico">Técnico</a><a href="#fundamentales">Fundamentales</a><a href="#analisis">Análisis</a><a href="#noticias">Noticias</a><a href="#simulador">Simulador</a><a href="#proyeccion">Proyección</a>
     </nav>
     <span class="spacer"></span>
     <span class="meta" id="upd">Cargando…</span>
@@ -238,7 +240,7 @@ let D = null, charts = {}, nextAt = 0;
 const S = { perf: '6M', rates: '1A', credit: '1A', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', monitor: 'indice', port: '1A', pf: '0', comp: null, sim: null, simBase: null, simR: '1A', sort: { k: 'mv', d: -1 },
             projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000',
-            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '' };
+            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '', fsym: '', fsort: { k: 'score', d: -1 } };
 try { const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m; } catch (_) {}
 
 const nf = (v, d = 2) => v == null ? '—' : v.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -327,6 +329,30 @@ function simOptions(avail, cand) {
   avail.filter(s => !qy || (s + ' ' + cand[s].name + ' ' + cand[s].sector).toLowerCase().includes(qy)).forEach(s => (by[cand[s].sector] = by[cand[s].sector] || []).push(s));
   const groups = Object.keys(by).sort();
   return groups.length ? groups.map(g => `<optgroup label="${esc(g)}">${by[g].map(s => `<option value="${esc(s)}">${esc(s)} · ${esc(cand[s].name)}</option>`).join('')}</optgroup>`).join('') : '<option value="">Sin resultados</option>';
+}
+
+/* ------------------------------------------------------------------ fundamentales */
+function fundHTML() {
+  const R = D.research, ST = D.stmts || {}, P = PF();
+  if (!R || !window.FundUI) return '';
+  const syms = P.rows.map(r => r.sym).filter(s => R.items[s] && R.items[s].kpi);
+  if (!syms.length) return '';
+  if (!syms.includes(S.fsym)) S.fsym = syms[0];
+  const s = S.fsym, it = R.items[s], T = FundUI.stmt(ST[s], it, { cls: 't' });
+  const label = (k, l) => `<span${ta(k)}>${l}</span>`;
+  return `<section id="fundamentales"><div class="sec-head"><h2>Fundamentales</h2><p>Estados financieros y KPIs frente a empresas comparables · Yahoo Finance, se renuevan cada 12–24 h</p></div>
+    <div class="card"><h3${ta('fundOverview')}>Calidad frente a sus pares</h3><p class="sub">Clic en una fila para ver su detalle · clic en un encabezado para ordenar</p>
+      <div class="tbl-wrap">${FundUI.overview(P, R, { cls: 't', sort: S.fsort, tip: k => ta(k) })}</div></div>
+    <div class="card-head" style="margin:16px 0 10px" id="fundDetail"><h3 style="margin:0;font-size:16px">${esc(s)} · ${esc(it.name || '')}${it.industry ? ` <span style="color:var(--muted);font-weight:400;font-size:13px">· ${esc(it.industry)}</span>` : ''}</h3>
+      <select class="sel" id="fsymSel">${syms.map(x => `<option${x === s ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+    <div class="grid g2">
+      <div class="card"><h3${ta('fundPeers')}>KPIs frente a sus pares</h3><p class="sub">Últimos 12 meses · mediana de empresas similares</p><div class="tbl-wrap">${FundUI.kpiTable(it, { cls: 't', sym: s, label })}</div></div>
+      ${T ? `<div class="card"><h3${ta('fundChart')}>Ventas, utilidad y flujo de caja libre</h3><p class="sub">Por año fiscal</p><div class="chart-box" style="height:300px"><canvas id="cFund"></canvas></div></div>
+      <div class="card"><h3${ta('fundIS')}>Estado de resultados</h3><p class="sub">4 años fiscales y últimos 12 meses</p><div class="tbl-wrap">${T.is}</div></div>
+      <div class="card"><h3${ta('fundBS')}>Balance</h3><p class="sub">Al cierre de cada año fiscal</p><div class="tbl-wrap">${T.bs}</div></div>
+      <div class="card"><h3${ta('fundCF')}>Flujo de caja</h3><p class="sub">Caja generada, invertida y devuelta al accionista</p><div class="tbl-wrap">${T.cf}</div></div>`
+      : `<div class="card"><p class="sub">Sin estados financieros para ${esc(s)}.</p></div>`}
+    </div><p class="note">Para bancos, aseguradoras y REITs algunos indicadores (margen bruto, deuda/patrimonio, payout) no son comparables con otras industrias.</p></section>`;
 }
 
 /* ------------------------------------------------------------------ noticias */
@@ -546,6 +572,7 @@ const TIPS = {
   'P10': 'Escenario pesimista: solo 10% de los casos termina peor.', 'P50': 'Mediana: la mitad de los casos termina sobre este valor.',
   'P90': 'Escenario optimista: solo 10% de los casos termina mejor.', 'hit': 'Porcentaje de escenarios que superan la meta.',
   'vsSpx': 'Lectura de tu selección frente a simplemente comprar el índice.',
+  ...((window.FundUI && FundUI.DEF) || {}),
   'erTbl': 'Retorno anual compuesto esperado a 10 años por posición.', 'dy': 'Rendimiento por dividendo anual.',
   'pe': 'Precio / utilidad esperada a 12 meses. Más alto = más caro.', 'erPos': 'Retorno esperado total de la posición.',
   'contrib': 'Peso × retorno esperado: cuánto aporta la posición al retorno esperado de la cartera.'
@@ -695,7 +722,7 @@ function render() {
   const app = $('#app');
   const y = window.scrollY;
   app.innerHTML = [kpisHTML(), extHTML(), signalsHTML(), indicesHTML(), ratesHTML(), creditHTML(), energyHTML(),
-                   corrHTML(), sectorsHTML(), monitorHTML(), portfolioHTML(), techHTML(), analysisHTML(), newsHTML(), simHTML(), projHTML(), footerHTML()].join('');
+                   corrHTML(), sectorsHTML(), monitorHTML(), portfolioHTML(), techHTML(), fundHTML(), analysisHTML(), newsHTML(), simHTML(), projHTML(), footerHTML()].join('');
   window.scrollTo(0, y);
   drawAll();
   header();
@@ -1343,6 +1370,15 @@ function footerHTML() {
 /* ------------------------------------------------------------------ chart drawing */
 function drawAll() {
   const dates = D.dates.map(shortDate);
+  if (window.FundUI && D.stmts && document.getElementById('cFund')) {
+    const c = FundUI.chartData(D.stmts[S.fsym]);
+    if (c) draw('cFund', { type: 'bar', data: { labels: c.labels, datasets: [
+      { label: 'Ventas', data: c.rev, backgroundColor: sc(0) }, { label: 'Utilidad neta', data: c.ni, backgroundColor: sc(1) },
+      { label: 'Flujo de caja libre', data: c.fcf, backgroundColor: sc(2) }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: css('--ink-2'), boxWidth: 10 } },
+        tooltip: { callbacks: { label: x => `${x.dataset.label}: ${FundUI.money(x.raw)}` } } },
+        scales: { x: { ticks: { color: css('--muted') }, grid: { display: false } }, y: { ticks: { color: css('--muted'), callback: v => FundUI.money(v) }, grid: { color: css('--grid') } } } } });
+  }
   const sl = (arr, r) => arr.slice(rangeStart(r));
   // rango 1D: series intradía alineadas a las horas del S&P; base 100 = cierre anterior
   const IT = D.intraday['^GSPC'], iT = IT ? IT.t : [];
@@ -1512,6 +1548,10 @@ document.addEventListener('input', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('.seg button');
   if (b) { S[b.parentElement.dataset.key] = b.dataset.v; render(); return; }
+  const fs = e.target.closest('th[data-fsort]');
+  if (fs) { const k = fs.dataset.fsort; S.fsort = { k, d: S.fsort.k === k ? -S.fsort.d : (k === 'sym' ? 1 : -1) }; render(); return; }
+  const fy = e.target.closest('tr[data-fsym]');
+  if (fy) { S.fsym = fy.dataset.fsym; render(); const el = $('#fundDetail'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   const ts = e.target.closest('#techTbl th[data-tsort]');
   if (ts) { const k = ts.dataset.tsort; S.tsort = { k, d: S.tsort.k === k ? -S.tsort.d : (k === 'sym' ? 1 : -1) }; render(); return; }
   const th = e.target.closest('#holdTbl th[data-sort]');
@@ -1531,6 +1571,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'corrSel') { S.corrPair = e.target.value; render(); }
   if (e.target.id === 'compSel') { S.comp = e.target.value; render(); }
   if (e.target.id === 'nsymSel') { S.nsym = e.target.value; render(); }
+  if (e.target.id === 'fsymSel') { S.fsym = e.target.value; render(); }
   if (e.target.classList.contains('simAmt')) { S.sim[e.target.dataset.sym] = Math.max(0, +e.target.value || 0); render(); }
   if (e.target.id === 'projAporte' || e.target.id === 'projMeta') {
     S[e.target.id] = String(Math.max(0, +e.target.value || 0));

@@ -24,7 +24,7 @@ from Crypto.Random import get_random_bytes
 BASE = os.path.dirname(os.path.abspath(__file__))
 ITERATIONS = 310_000  # recomendación OWASP para PBKDF2-SHA256
 # archivos de la app que se publican (nada privado: el código y la interfaz)
-APP_FILES = ["movil.html", "panel.html", "sim.js", "unlock.js", "sw.js", "manifest.webmanifest",
+APP_FILES = ["movil.html", "panel.html", "sim.js", "fund.js", "unlock.js", "sw.js", "manifest.webmanifest",
              "icon-192.png", "icon-512.png", "apple-touch-icon.png"]
 HEADERS = """/*
   X-Robots-Tag: noindex, nofollow

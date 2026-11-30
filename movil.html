@@ -15,6 +15,7 @@
 <link rel="icon" href="icon-192.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="sim.js"></script>
+<script src="fund.js"></script>
 <script src="unlock.js"></script>
 <style>
 :root {
@@ -344,7 +345,7 @@ const sc = i => css(SERIES[i]);
 let D = null, charts = {}, nextAt = 0, sheetMode = null;
 const S = { tab: 'hoy', mk: 'indices', perf: '1M', rates: '6M', credit: '6M', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', corrSym: '^GSPC', monitor: 'indice', port: '1A', pf: '0', cv: 'res', sim: null, simBase: null, simR: '1A', sort: 'mv', sigF: 'all',
-            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '' };
+            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '', fsym: '', fsort: { k: 'score', d: -1 } };
 try {
   const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m;
   const t = localStorage.getItem('movil-tab'); if (t) S.tab = t;
@@ -458,6 +459,7 @@ const TIPS = {
   'P10': 'Escenario pesimista: solo 10% de los casos termina peor.', 'P50': 'Mediana: la mitad de los casos termina sobre este valor.',
   'P90': 'Escenario optimista: solo 10% de los casos termina mejor.', 'hit': 'Porcentaje de escenarios que superan la meta.',
   'vsSpx': 'Lectura de tu selección frente a simplemente comprar el índice.',
+  ...((window.FundUI && FundUI.DEF) || {}),
   'erTbl': 'Retorno anual compuesto esperado a 10 años por posición = dividendo + crecimiento de utilidades (consenso, convergiendo al largo plazo) + ajuste del múltiplo P/U. "Aporte" = peso × retorno esperado.'
 };
 const NAMES = { regime: 'Régimen de riesgo', HY: 'Spread High Yield', perf: 'Rendimiento comparado', intra: 'Intradía S&P 500', rates: 'Rendimientos del Tesoro',
@@ -809,7 +811,8 @@ function carteraHTML() {
   const head = `<h2 class="vt">${mine ? 'Mi cartera' : esc(P.name)}</h2><p class="vsub">${mine ? 'Tus posiciones valorizadas con precios en vivo' : `${esc(P.source || 'carteras.json')} · ${P.rows.length} posiciones`}</p>
     ${pfs.length > 1 ? `<div style="margin:0 0 12px;overflow-x:auto">${segHTML('pf', pfs.map((x, i) => [String(i), x.name]))}</div>` : ''}
     ${P.note ? `<p class="vsub" style="margin:-4px 0 12px">⚠️ ${esc(P.note)}</p>` : ''}
-    ${segHTML('cv', [['res', 'Resumen'], ['tbl', 'Tabla'], ['tec', 'Técnico'], ['ana', 'Análisis'], ['sim', 'Simulador']])}`;
+    ${segHTML('cv', [['res', 'Resumen'], ['tbl', 'Tabla'], ['tec', 'Técnico'], ['fun', 'Fundamentales'], ['ana', 'Análisis'], ['sim', 'Simulador']])}`;
+  if (S.cv === 'fun') return head + fundHTML(P);
   if (S.cv === 'tbl') return head + posTable(P);
   if (S.cv === 'tec') return head + techTable(P);
   if (S.cv === 'ana') return head + analysisCards(P);
@@ -976,6 +979,27 @@ function techTable(P) {
     `<div class="ptbl-wrap"><table class="ptbl"><thead><tr>${cols.map(([c, l]) => `<th data-sortk="${c}" class="${c === k ? 'on' : ''}">${l}${c === k ? arrowFor(c) : ''}</th>`).join('')}</tr></thead>
     <tbody>${body}</tbody></table></div>`) +
     `<p class="vsub" style="margin-top:10px">Indicadores calculados con precios diarios de Yahoo. Describen el comportamiento del precio; no son recomendaciones de compra o venta.</p>`;
+}
+/* ---------- FUNDAMENTALES (Cartera › Fundamentales) */
+function fundHTML(P) {
+  const R = D.research, ST = D.stmts || {};
+  if (!R || !window.FundUI) return '<p class="vsub">Fundamentales no disponibles.</p>';
+  const syms = P.rows.map(r => r.sym).filter(s => R.items[s] && R.items[s].kpi);
+  if (!syms.length) return `<div class="card"><p class="sub" style="margin:0">Los fundamentales aparecerán en la próxima actualización.</p></div>`;
+  if (!syms.includes(S.fsym)) S.fsym = syms[0];
+  const s = S.fsym, it = R.items[s], st = ST[s], T = FundUI.stmt(st, it, { cls: 'ptbl' });
+  const label = (k, l) => `<span style="display:inline-flex;gap:5px;align-items:center">${l} ${ti(k)}</span>`;
+  return card('Calidad frente a sus pares', 'fundOverview', 'Todas tus acciones · toca una fila para ver su detalle · toca un encabezado para ordenar',
+      `<div class="ptbl-wrap">${FundUI.overview(P, R, { cls: 'ptbl', sort: S.fsort })}</div>`) +
+    `<div id="fundDetail" style="scroll-margin-top:110px"></div><div style="margin:4px 0 10px;overflow-x:auto">${segHTML('fsym', syms.map(x => [x, x]))}</div>` +
+    card(`${esc(s)} · ${esc(it.name || '')}`, 'fundPeers', `KPIs de los últimos 12 meses frente a la mediana de sus pares${it.industry ? ' · ' + esc(it.industry) : ''}`,
+      `<div class="ptbl-wrap">${FundUI.kpiTable(it, { cls: 'ptbl', sym: s, label })}</div>`) +
+    (T ? card('Ventas, utilidad y flujo de caja libre', 'fundChart', 'Por año fiscal', `<div class="chart-box"><canvas id="cFund"></canvas></div>`) +
+      card('Estado de resultados', 'fundIS', '4 años fiscales y últimos 12 meses', `<div class="ptbl-wrap">${T.is}</div>`) +
+      card('Balance', 'fundBS', 'Al cierre de cada año fiscal', `<div class="ptbl-wrap">${T.bs}</div>`) +
+      card('Flujo de caja', 'fundCF', 'Caja generada, invertida y devuelta al accionista', `<div class="ptbl-wrap">${T.cf}</div>`)
+      : `<div class="card"><p class="sub" style="margin:0">Sin estados financieros para ${esc(s)} (los ETFs no los tienen).</p></div>`) +
+    `<p class="vsub" style="margin-top:10px">Datos de Yahoo Finance; se renuevan cada 12–24 h. Para bancos, aseguradoras y REITs algunos indicadores (margen bruto, deuda/patrimonio, payout) no son comparables con otras industrias.</p>`;
 }
 /* ---------- TABLA DE POSICIONES (Cartera › Tabla) */
 const PT_COLS = [
@@ -1341,6 +1365,15 @@ function drawView() {
       ...(S.pf !== '0' ? [lineDS('Mi cartera', rebase(sl(D.portfolio.value, S.port)), css('--muted'), { borderDash: [4, 4], borderWidth: 1.5 })] : [])] },
       options: baseOpts({ yFmt: v => nf(v, 0), tipFmt: v => pct((v - 100) / 100, 1), ref: 100 }) });
 
+  if (S.tab === 'cartera' && S.cv === 'fun' && window.FundUI && D.stmts) {
+    const c = FundUI.chartData(D.stmts[S.fsym]);
+    if (c) draw('cFund', { type: 'bar', data: { labels: c.labels, datasets: [
+      { label: 'Ventas', data: c.rev, backgroundColor: sc(0) }, { label: 'Utilidad neta', data: c.ni, backgroundColor: sc(1) },
+      { label: 'Flujo de caja libre', data: c.fcf, backgroundColor: sc(2) }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: css('--ink-2'), boxWidth: 10 } },
+        tooltip: { callbacks: { label: x => `${x.dataset.label}: ${FundUI.money(x.raw)}` } } },
+        scales: { x: { ticks: { color: css('--muted') }, grid: { display: false } }, y: { ticks: { color: css('--muted'), callback: v => FundUI.money(v) }, grid: { color: css('--grid') } } } } });
+  }
   if (S.tab === 'cartera' && S.cv === 'sim' && simRes && simRes.A && simRes.B) {
     const sv = r => rebase(sl(r.V, S.simR));
     draw('cSim', { type: 'line', data: { labels: lab(S.simR), datasets: [lineDS('Simulada', sv(simRes.B), sc(0)), lineDS('Actual', sv(simRes.A), css('--muted'), { borderDash: [4, 4], borderWidth: 1.5 }), lineDS('S&P 500', rebase(sl(D.series['^GSPC'], S.simR)), sc(1))] },
@@ -1452,6 +1485,10 @@ document.addEventListener('click', e => {
     render(key !== 'mk');
     return;
   }
+  const fs = e.target.closest('[data-fsort]');
+  if (fs) { const k = fs.dataset.fsort; S.fsort = { k, d: S.fsort.k === k ? -S.fsort.d : (k === 'sym' ? 1 : -1) }; render(); return; }
+  const fy = e.target.closest('[data-fsym]');
+  if (fy) { S.fsym = fy.dataset.fsym; render(); const el = $('#fundDetail'); if (el) el.scrollIntoView({ behavior: 'smooth' }); return; }
   if (e.target.closest('[data-nall]')) { S.nall = !S.nall; render(); return; }
   const sk = e.target.closest('[data-sortk]');
   if (sk) { const c = sk.dataset.sortk; if (S.sort === c) S.sortDir = -S.sortDir; else { S.sort = c; S.sortDir = c === 'sym' ? 1 : -1; } render(); return; }
