@@ -283,6 +283,15 @@ footer { color: var(--muted); font-size: 12px; margin-top: 18px; line-height: 1.
 .lang { font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; }
 .nlist { margin: 0 -14px -14px; }
 .ndot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 4px; vertical-align: middle; }
+/* trading */
+.fut { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px; }
+.fut > div { background: var(--surface-2); border-radius: 10px; padding: 7px 8px; min-width: 0; }
+.fut .l { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fut .v { font-size: 15px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.pill.up { background: color-mix(in srgb, var(--up) 16%, transparent); color: var(--up); }
+.pill.down { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down); }
+.sortdir { border: 1px solid var(--border); background: var(--surface); color: var(--ink-2); border-radius: 999px; min-height: 34px; padding: 0 12px; font-size: 13px; cursor: pointer; flex: none; }
 /* tabla de posiciones */
 .ptbl-wrap { overflow-x: auto; margin: 0 -14px -14px; -webkit-overflow-scrolling: touch; }
 table.ptbl { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -335,7 +344,7 @@ const sc = i => css(SERIES[i]);
 let D = null, charts = {}, nextAt = 0, sheetMode = null;
 const S = { tab: 'hoy', mk: 'indices', perf: '1M', rates: '6M', credit: '6M', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', corrSym: '^GSPC', monitor: 'indice', port: '1A', pf: '0', cv: 'res', sim: null, simBase: null, simR: '1A', sort: 'mv', sigF: 'all',
-            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false };
+            projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000', projLog: '0', aRange: '6M', aSym: null, nf: 'all', nsym: '', nall: false, sortDir: -1, simFind: '' };
 try {
   const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m;
   const t = localStorage.getItem('movil-tab'); if (t) S.tab = t;
@@ -436,6 +445,11 @@ const TIPS = {
   'newsTop': 'Las notas más relevantes de los últimos 3 días, traducidas al español con su resumen. Se eligen porque nombran a la empresa, vienen de una fuente reconocida (Reuters, Bloomberg, Barron\'s, CNBC…), son recientes y son de tus posiciones con más peso. Traducción automática: ante una duda, toca para abrir la nota original.',
   'newsMkt': 'Noticias generales en español de los últimos 2 días (Google Noticias): bolsa, Reserva Federal, inflación, petróleo y dólar. Sirven para entender por qué se mueve el mercado hoy.',
   'earnCal': 'Próximas fechas en que las empresas de la cartera publican sus resultados trimestrales: suelen ser los días de mayor movimiento del precio. "Estimada" = la empresa aún no confirma el día. UPA esp. = utilidad por acción que esperan los analistas.',
+  'ext': 'Precios fuera del horario regular (9:30–16:00 hora de Nueva York). Pre-mercado: 4:00–9:30. Post-mercado (after-hours): 16:00–20:00. Hay menos operaciones, así que los precios son más volátiles y pueden cambiar al abrir. Los futuros de índices operan casi 24 h y anticipan cómo abrirá el mercado.',
+  'fut': 'Futuros de los índices (contratos E-mini): operan casi 24 horas, de domingo a viernes. Su variación frente al cierre anterior anticipa si el mercado abrirá al alza o a la baja.',
+  'tech': 'Indicadores técnicos clásicos calculados con precios diarios. Son una lectura del precio y el volumen, no una recomendación. Tendencia = cuántas de 5 condiciones alcistas se cumplen (precio sobre MM20, MM50 y MM200, MACD positivo, MM50 sobre MM200). RSI 14: sobre 70 sobrecompra, bajo 30 sobreventa. MACD: diferencia entre medias exponenciales de 12 y 26 días; un cruce sobre su señal (9 días) suele leerse como impulso alcista. %B: dónde está el precio dentro de las bandas de Bollinger de 20 días (0 = banda inferior, 1 = superior; fuera de 0–1 = movimiento extremo). ATR: rango diario promedio de 14 días, cuánto se mueve la acción en un día normal. Stop 2×ATR: precio de referencia 2 ATR bajo el actual que muchos traders usan para limitar pérdidas. Riesgo al stop: cuánto perderías si el precio llegara a ese stop. Soporte / resistencia: mínimo y máximo de 20 días. Vol. rel.: volumen de hoy frente al promedio de 20 días (durante la sesión es parcial). Fuerza rel. 3M: rendimiento de 3 meses frente al S&P 500.',
+  'techRead': 'Hechos técnicos que suelen mirar los traders: sobrecompra o sobreventa, cruces recientes de MACD y de medias de 50/200 días (cruce dorado / de la muerte), precio cerca de soporte o resistencia y volumen inusual. Úsalos como contexto junto al análisis fundamental; no son señales de compra o venta.',
+  'risk': 'Gestión del riesgo: suma de lo que perderías si cada posición cayera hasta su stop de referencia (2 ATR). Una regla común en trading es no arriesgar más de 1–2% de la cartera por posición.',
   'ptbl': 'Una fila por acción. Peso = % del valor de la cartera. Valor = cantidad × precio actual. Cantidad = número de acciones (incluye fracciones). P. prom. = precio promedio pagado por acción. Precio = cotización actual. Costo = cantidad × precio promedio. Resultado = valor − costo (en US$ y %). Hoy = variación del día. RSI 14 = fuerza relativa de 14 días: sobre 70 sobrecompra, bajo 30 sobreventa. vs MM200 = distancia a la media de 200 días (tendencia). Toca un encabezado para ordenar y una fila para ver el detalle; desliza la tabla hacia el lado o gira el teléfono para ver más columnas.',
   'riskContrib': 'Porcentaje de la volatilidad total de la cartera que aporta la posición. Si es mucho mayor que su peso, la posición pesa más en el riesgo que en el dinero.',
   'proj': 'Monte Carlo de 2.000 escenarios con aportes mensuales. Banda clara = 80% de los casos (P10–P90); oscura = 50% (P25–P75); línea = mediana.',
@@ -621,6 +635,7 @@ function hoyHTML() {
       <div class="gauge-bar"><i style="left:calc(${R.pos}% - 2px)"></i></div>
       <div class="gauge-scale"><span>Risk-off</span><span>Neutral</span><span>Risk-on</span></div>
     </div>
+    ${extHTML()}
     ${hoyNews()}
     ${kpisHTML()}`;
 }
@@ -783,7 +798,7 @@ const SHOCKS = { 'Petróleo': 0.10, 'Tasa 10Y': 0.10, 'Energía': 0.05, 'Tecnolo
 const SORTS = [['mv', 'Valor'], ['chgPct', 'Hoy'], ['plPct', 'Resultado %'], ['riskContrib', 'Riesgo'], ['vsMa200', 'Tendencia'], ['rsi', 'RSI']];
 function carteraHTML() {
   const pfs = PFS(), P = PF(), T = P.totals, st = P.stats, k = S.sort, mine = PFS()[+S.pf] == null || S.pf === '0';
-  const rows = [...P.rows].sort((a, b) => (b[k] ?? -1e9) - (a[k] ?? -1e9));
+  const rows = sortRows(P.rows, SORTS.some(x => x[0] === k) ? k : 'mv');
   const maxSec = P.sectors[0][1];
   const metric = r => k === 'mv' ? [usd(r.mv, 0), `<span class="${dir(r.chgPct)}">${pct(r.chgPct, 1)} hoy</span>`]
     : k === 'chgPct' ? [`<span class="${dir(r.chgPct)}">${pct(r.chgPct, 2)}</span>`, `<span class="${dir(r.today)}">${usdS(r.today)}</span>`]
@@ -794,8 +809,9 @@ function carteraHTML() {
   const head = `<h2 class="vt">${mine ? 'Mi cartera' : esc(P.name)}</h2><p class="vsub">${mine ? 'Tus posiciones valorizadas con precios en vivo' : `${esc(P.source || 'carteras.json')} · ${P.rows.length} posiciones`}</p>
     ${pfs.length > 1 ? `<div style="margin:0 0 12px;overflow-x:auto">${segHTML('pf', pfs.map((x, i) => [String(i), x.name]))}</div>` : ''}
     ${P.note ? `<p class="vsub" style="margin:-4px 0 12px">⚠️ ${esc(P.note)}</p>` : ''}
-    ${segHTML('cv', [['res', 'Resumen'], ['tbl', 'Tabla'], ['ana', 'Análisis'], ['sim', 'Simulador']])}`;
+    ${segHTML('cv', [['res', 'Resumen'], ['tbl', 'Tabla'], ['tec', 'Técnico'], ['ana', 'Análisis'], ['sim', 'Simulador']])}`;
   if (S.cv === 'tbl') return head + posTable(P);
+  if (S.cv === 'tec') return head + techTable(P);
   if (S.cv === 'ana') return head + analysisCards(P);
   if (S.cv === 'sim') return head + simMobile(P);
   return head + `
@@ -808,7 +824,7 @@ function carteraHTML() {
       <div class="stat"><div class="l"><span>VaR 95% 1 día</span>${ti('var')}</div><div class="v">${usd(st.var95Usd, 0)}</div><div class="d">${pct(st.var95, 2, false)} · CVaR ${pct(st.cvar95, 2, false)}</div></div>
       <div class="stat"><div class="l"><span>Máx. caída 1A</span>${ti('dd')}</div><div class="v down">${pct(st.maxDD, 1)}</div><div class="d">1A ${pct(st.r1y, 1)} vs S&P ${pct(st.spx1y, 1)}</div></div>
     </div>
-    ${card('Posiciones', 'holdings', `${rows.length} activos · ordenar por:`, `${segHTML('sort', SORTS)}<div class="list">${rows.map(r => { const [a, b] = metric(r);
+    ${card('Posiciones', 'holdings', `${rows.length} activos · ordenar por:`, `<div style="display:flex;gap:6px;align-items:flex-start"><div style="flex:1;min-width:0">${segHTML('sort', SORTS)}</div><button class="sortdir" data-sortdir>${S.sortDir < 0 ? 'Mayor ▼' : 'Menor ▲'}</button></div><div class="list">${rows.map(r => { const [a, b] = metric(r);
       return `<button class="row" data-asset="${esc(r.sym)}"><span class="l"><b>${esc(r.sym)}</b><small>${esc(r.name)} · ${pct(r.weight, 1, false)}</small></span>
         <span class="r"><b>${a}</b><small style="color:var(--muted)">${b}</small></span></button>`; }).join('')}</div>
       <button class="row" data-cv="tbl" style="justify-content:center;color:var(--accent);font-weight:600;min-height:46px">Ver tabla completa: pesos, cantidades, precio promedio, RSI ›</button>`)}
@@ -879,13 +895,96 @@ function noticiasHTML() {
     `<div class="nlist">${top.map(n => newsItem(n, false, true)).join('')}</div>`) : '';
   return head + topCard + (S.nf === 'mkt' ? mktCard : (showS ? stockCard : '') + (showM ? mktCard : '') + (S.nf === 'all' && !S.nsym ? earnCal(P) : ''));
 }
+/* ---------- ORDEN (mayor a menor / menor a mayor) */
+function sortRows(rows, k, val = (r, k) => r[k]) {
+  const d = S.sortDir;
+  return [...rows].sort((a, b) => { const x = val(a, k), y = val(b, k);
+    if (typeof x === 'string' || typeof y === 'string') return (d < 0 ? 1 : -1) * String(x ?? '').localeCompare(String(y ?? '')) * -1;
+    if (x == null) return 1; if (y == null) return -1; return d < 0 ? y - x : x - y; });
+}
+const arrowFor = () => S.sortDir < 0 ? ' ▼' : ' ▲';
+/* ---------- PRE/POST MERCADO */
+function extOf(s) {
+  const E = D.ext && D.ext.syms && D.ext.syms[s]; if (!E) return null;
+  const st = E.state || '';
+  if (/^PRE/.test(st) && E.pre) return { lab: 'Pre', px: E.pre, pct: E.prePct, time: E.preTime };
+  if ((/^POST/.test(st) || st === 'CLOSED') && E.post) return { lab: 'Post', px: E.post, pct: E.postPct, time: E.postTime };
+  return null;
+}
+function extHTML() {
+  const X = D.ext; if (!X) return '';
+  const st = X.state || '', pre = /^PRE/.test(st), post = /^POST/.test(st) || st === 'CLOSED';
+  const fut = Object.entries(X.fut || {});
+  const rows = D.portfolio.rows.map(r => [r, extOf(r.sym)]).filter(([, e]) => e && e.pct != null);
+  const imp = rows.reduce((a, [r, e]) => a + r.mv * e.pct, 0);
+  const movers = [...rows].sort((a, b) => Math.abs(b[1].pct) - Math.abs(a[1].pct)).slice(0, 5);
+  const title = pre ? 'Pre-mercado' : post ? 'Fuera de horario (after-hours)' : 'Futuros de índices';
+  const sub = pre ? 'Cómo se perfila la apertura' : post ? 'Movimientos después del cierre' : 'Operan casi 24 h · mercado en sesión regular';
+  return card(title, pre || post ? 'ext' : 'fut', sub, `<div class="fut">${fut.map(([s, f]) => `<div><div class="l">${esc(f.name)}</div><div class="v ${dir(f.chgPct)}">${pct(f.chgPct, 2)}</div></div>`).join('')}</div>
+    ${rows.length ? `<div class="callout">Tus posiciones ${pre ? 'antes de la apertura' : 'fuera de horario'}: <b class="${dir(imp)}">${usdS(imp)}</b> estimado (${rows.length} con cotización)</div>
+    <div class="list" style="margin-top:6px">${movers.map(([r, e]) => `<button class="row" data-asset="${esc(r.sym)}"><span class="l"><b>${esc(r.sym)}</b><small>${e.lab} ${usd(e.px)} · ${esc(e.time || '')}</small></span>
+      <span class="r"><b class="${dir(e.pct)}">${pct(e.pct, 2)}</b><small class="${dir(r.mv * e.pct)}">${usdS(r.mv * e.pct)}</small></span></button>`).join('')}</div>` : ''}`);
+}
+/* ---------- TÉCNICO (Cartera › Técnico) */
+const TC_COLS = [['sym', 'Activo'], ['price', 'Precio'], ['ext', 'Pre/Post'], ['trend', 'Tendencia'], ['rsi', 'RSI'], ['macdHist', 'MACD'],
+  ['pctB', '%B'], ['atrPct', 'ATR %'], ['stop', 'Stop 2×ATR'], ['risk', 'Riesgo al stop'], ['sup20', 'Soporte 20d'], ['res20', 'Resist. 20d'],
+  ['volRel', 'Vol. rel.'], ['rs3m', 'Fuerza rel. 3M']];
+function techRows(P) {
+  const T = D.tech || {};
+  return P.rows.filter(r => T[r.sym]).map(r => { const t = T[r.sym], e = extOf(r.sym);
+    return { ...r, ...t, rsi: r.rsi, ext: e ? e.pct : null, extO: e, risk: t.stop != null ? r.shares * Math.max(0, r.price - t.stop) : null }; });
+}
+function trendLab(n) { return n >= 4 ? ['Alcista', 'up'] : n <= 1 ? ['Bajista', 'down'] : ['Mixta', '']; }
+function techRead(rows, total) {
+  const out = [], li = (h, c = 'var(--s1)') => `<li style="--c:${c}">${h}</li>`, L = a => a.map(r => `<b>${esc(r.sym)}</b>`).join(', ');
+  const os = rows.filter(r => r.rsi != null && r.rsi <= 30), ob = rows.filter(r => r.rsi != null && r.rsi >= 70);
+  if (os.length) out.push(li(`Sobreventa (RSI ≤ 30): ${L(os)}. Caídas fuertes y recientes; a veces anticipan un rebote, pero en tendencia bajista pueden seguir.`, 'var(--s3)'));
+  if (ob.length) out.push(li(`Sobrecompra (RSI ≥ 70): ${L(ob)}. Subieron rápido; es común que consoliden o corrijan.`, 'var(--s4)'));
+  const mu = rows.filter(r => r.macdCross && r.macdCross.up && r.macdCross.days <= 5), md = rows.filter(r => r.macdCross && !r.macdCross.up && r.macdCross.days <= 5);
+  if (mu.length) out.push(li(`MACD cruzó al alza (últimos 5 días): ${L(mu)}. El impulso de corto plazo mejora.`, 'var(--up)'));
+  if (md.length) out.push(li(`MACD cruzó a la baja (últimos 5 días): ${L(md)}. El impulso de corto plazo se debilita.`, 'var(--down)'));
+  const gc = rows.filter(r => r.cross && r.cross.golden && r.cross.days != null && r.cross.days <= 20), dc = rows.filter(r => r.cross && !r.cross.golden && r.cross.days != null && r.cross.days <= 20);
+  if (gc.length) out.push(li(`Cruce dorado reciente (MM50 sobre MM200): ${L(gc)}. Señal clásica de cambio a tendencia alcista de mediano plazo.`, 'var(--up)'));
+  if (dc.length) out.push(li(`Cruce de la muerte reciente (MM50 bajo MM200): ${L(dc)}. Señal clásica de tendencia bajista de mediano plazo.`, 'var(--down)'));
+  const ns = rows.filter(r => r.atr && r.price - r.sup20 <= r.atr * 0.75), nr = rows.filter(r => r.atr && r.res20 - r.price <= r.atr * 0.75);
+  if (ns.length) out.push(li(`Cerca del soporte de 20 días: ${L(ns)}. Si lo pierde, el siguiente nivel suele ser el mínimo de 52 semanas.`, 'var(--s2)'));
+  if (nr.length) out.push(li(`Cerca de la resistencia de 20 días: ${L(nr)}. Superarla con volumen se lee como ruptura alcista.`, 'var(--s2)'));
+  const vr = rows.filter(r => r.volRel != null && r.volRel >= 1.8);
+  if (vr.length) out.push(li(`Volumen inusual (≥ 1,8× el promedio): ${L(vr)}. Suele acompañar noticias o movimientos institucionales.`, 'var(--s5)'));
+  const risk = rows.reduce((a, r) => a + (r.risk || 0), 0), big = rows.filter(r => r.risk && total && r.risk / total > 0.02);
+  out.push(li(`Riesgo total hasta los stops de referencia: <b>${usd(risk, 0)}</b> (${pct(risk / total, 1, false)} de la cartera)${big.length ? `. Arriesgan más de 2% de la cartera: ${L(big)}` : '. Ninguna posición arriesga más de 2% de la cartera.'}`, 'var(--s1)'));
+  return out;
+}
+function techTable(P) {
+  const rows0 = techRows(P);
+  if (!rows0.length) return `<div class="card"><p class="sub" style="margin:0">Los indicadores aparecerán en la próxima actualización.</p></div>`;
+  const k = TC_COLS.some(c => c[0] === S.sort) ? S.sort : 'trend', total = P.totals.mv;
+  const rows = sortRows(rows0, k);
+  const f2 = v => v == null ? '—' : usd(v), hasExt = rows.some(r => r.extO), cols = TC_COLS.filter(c => hasExt || c[0] !== 'ext');
+  const body = rows.map(r => { const [tl, tc] = trendLab(r.trend), mc = r.macdCross;
+    return `<tr data-asset="${esc(r.sym)}"><td><b>${esc(r.sym)}</b><small>${esc(r.name)}</small></td><td>${usd(r.price)}</td>
+    ${hasExt ? `<td>${r.extO ? `<span class="${dir(r.extO.pct)}">${pct(r.extO.pct, 2)}</span> <small style="color:var(--muted)">${r.extO.lab}</small>` : '—'}</td>` : ''}
+    <td><span class="pill ${tc}">${tl} ${r.trend}/5</span></td>
+    <td><span class="${r.rsi >= 70 ? 'down' : r.rsi <= 30 ? 'up' : ''}">${nf(r.rsi, 0)}</span></td>
+    <td class="${dir(r.macdHist)}">${r.macdHist > 0 ? 'Positivo' : 'Negativo'}${mc && mc.days <= 5 ? ` <small>· cruce ${mc.up ? '↑' : '↓'} ${mc.days === 0 ? 'hoy' : 'hace ' + mc.days + 'd'}</small>` : ''}</td>
+    <td class="${r.pctB > 1 ? 'down' : r.pctB < 0 ? 'up' : ''}">${nf(r.pctB, 2)}</td><td>${pct(r.atrPct, 1, false)}</td><td>${f2(r.stop)}</td>
+    <td>${r.risk != null ? usd(r.risk, 0) + ` <small style="color:var(--muted)">${pct(r.risk / total, 1, false)}</small>` : '—'}</td>
+    <td>${f2(r.sup20)}</td><td>${f2(r.res20)}</td><td class="${r.volRel >= 1.8 ? 'up' : ''}">${r.volRel != null ? nf(r.volRel, 2) + '×' : '—'}</td>
+    <td class="${dir(r.rs3m)}">${pct(r.rs3m, 1)}</td></tr>`; }).join('');
+  return card('Lectura técnica', 'techRead', 'Hechos destacados de tus posiciones', `<ul class="summary">${techRead(rows0, total).join('')}</ul>`) +
+    card('Indicadores técnicos', 'tech', `${rows.length} acciones · toca un encabezado para ordenar (otra vez para invertir el orden)`,
+    `<div class="ptbl-wrap"><table class="ptbl"><thead><tr>${cols.map(([c, l]) => `<th data-sortk="${c}" class="${c === k ? 'on' : ''}">${l}${c === k ? arrowFor(c) : ''}</th>`).join('')}</tr></thead>
+    <tbody>${body}</tbody></table></div>`) +
+    `<p class="vsub" style="margin-top:10px">Indicadores calculados con precios diarios de Yahoo. Describen el comportamiento del precio; no son recomendaciones de compra o venta.</p>`;
+}
 /* ---------- TABLA DE POSICIONES (Cartera › Tabla) */
 const PT_COLS = [
   ['sym', 'Activo'], ['weight', 'Peso'], ['mv', 'Valor'], ['shares', 'Cantidad'], ['avg', 'P. prom.'], ['price', 'Precio'],
   ['cost', 'Costo'], ['pl', 'Resultado'], ['plPct', 'Res. %'], ['chgPct', 'Hoy'], ['rsi', 'RSI 14'], ['vsMa200', 'vs MM200']];
 function posTable(P) {
-  const T = P.totals, k = PT_COLS.some(c => c[0] === S.sort) ? S.sort : 'mv';
-  const rows = [...P.rows].sort((a, b) => k === 'sym' ? a.sym.localeCompare(b.sym) : (b[k] ?? -1e9) - (a[k] ?? -1e9));
+  const T = P.totals, k = PT_COLS.some(c => c[0] === S.sort) || S.sort === 'ext' ? S.sort : 'mv';
+  const rows = sortRows(P.rows.map(r => ({ ...r, ext: extOf(r.sym) ? extOf(r.sym).pct : null })), k);
+  const hasExt = rows.some(r => r.ext != null);
   const maxW = Math.max(...rows.map(r => r.weight));
   const fresh = new Set(newsFor(rows.map(r => r.sym)).filter(n => Date.now() / 1000 - n.t < 86400 && n.main).flatMap(n => n.syms));
   const qty = v => v == null ? '—' : nf(v, v >= 100 ? 2 : v >= 1 ? 4 : 6);
@@ -894,11 +993,11 @@ function posTable(P) {
     <td><span class="wb" style="width:${(r.weight / maxW * 28).toFixed(0)}px"></span>${pct(r.weight, 1, false)}</td>
     <td>${usd(r.mv)}</td><td>${qty(r.shares)}</td><td>${r.avg ? usd(r.avg) : '—'}</td><td>${usd(r.price)}</td>
     <td>${r.cost ? usd(r.cost) : '—'}</td><td class="${dir(r.pl)}">${usdS(r.pl)}</td><td class="${dir(r.plPct)}">${pct(r.plPct, 1)}</td>
-    <td class="${dir(r.chgPct)}">${pct(r.chgPct, 2)}</td><td>${rsi(r.rsi)}</td><td class="${dir(r.vsMa200)}">${pct(r.vsMa200, 1)}</td></tr>`).join('');
+    <td class="${dir(r.chgPct)}">${pct(r.chgPct, 2)}</td><td>${rsi(r.rsi)}</td><td class="${dir(r.vsMa200)}">${pct(r.vsMa200, 1)}</td>${hasExt ? `<td class="${dir(r.ext)}">${pct(r.ext, 2)}</td>` : ''}</tr>`).join('');
   const foot = `<tr><td>Total</td><td>100%</td><td>${usd(T.mv)}</td><td></td><td></td><td></td><td>${usd(T.cost)}</td>
-    <td class="${dir(T.pl)}">${usdS(T.pl)}</td><td class="${dir(T.plPct)}">${pct(T.plPct, 1)}</td><td class="${dir(T.todayPct)}">${pct(T.todayPct, 2)}</td><td></td><td></td></tr>`;
-  return card('Tabla de posiciones', 'ptbl', `${rows.length} activos · toca un encabezado para ordenar · desliza o gira el teléfono para ver todo`,
-    `<div class="ptbl-wrap"><table class="ptbl"><thead><tr>${PT_COLS.map(([c, l]) => `<th data-sortk="${c}" class="${c === k ? 'on' : ''}">${l}${c === k ? (c === 'sym' ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+    <td class="${dir(T.pl)}">${usdS(T.pl)}</td><td class="${dir(T.plPct)}">${pct(T.plPct, 1)}</td><td class="${dir(T.todayPct)}">${pct(T.todayPct, 2)}</td><td></td><td></td>${hasExt ? '<td></td>' : ''}</tr>`;
+  return card('Tabla de posiciones', 'ptbl', `${rows.length} activos · toca un encabezado para ordenar (otra vez para invertir) · desliza o gira el teléfono para ver todo`,
+    `<div class="ptbl-wrap"><table class="ptbl"><thead><tr>${PT_COLS.map(([c, l]) => `<th data-sortk="${c}" class="${c === k ? 'on' : ''}">${l}${c === k ? arrowFor(c) : ''}</th>`).join('')}${hasExt ? `<th data-sortk="ext" class="${k === 'ext' ? 'on' : ''}">Pre/Post${k === 'ext' ? arrowFor() : ''}</th>` : ''}</tr></thead>
     <tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>`);
 }
 /* ---------- SIMULADOR (dentro de Cartera) */
@@ -933,14 +1032,21 @@ function simMobile(P) {
       <span style="display:flex;gap:6px;align-items:center"><input class="sel simAmt" type="number" inputmode="decimal" min="0" step="10" data-sym="${esc(s)}" value="${Math.round(v * 100) / 100}" style="width:96px;text-align:right" aria-label="Monto ${esc(s)}">
       <button class="info" data-simdel="${esc(s)}" aria-label="Quitar ${esc(s)}" style="width:30px;height:30px">✕</button></span></div>`; }).join('');
   const avail = Object.keys(cand).filter(s => !(s in S.sim)).sort((a, b) => (cand[a].sector + a).localeCompare(cand[b].sector + b));
-  return `<p class="vsub">Prueba cambios y mira su efecto en riesgo y retorno esperado · no modifica tu Excel</p>
+  return `<p class="vsub">Prueba cambios y mira su efecto en riesgo y retorno esperado · ${Object.keys(cand).length} activos disponibles · no modifica tu cartera</p>
     <div class="chips"><button data-simact="cap">Tope 10%</button><button data-simact="small">Quitar &lt; 2%</button><button data-simact="equal">Pesos iguales</button><button data-simact="reset">Restablecer</button></div>
     ${card('Resultado', 'simRes', diff > 0.5 ? `Incluye aporte de ${usd(diff, 0)}` : diff < -0.5 ? `Incluye retiro de ${usd(-diff, 0)}` : 'Mismo monto: solo cambia la distribución', `<div class="list">${res || '<p class="sub">Agrega al menos una posición.</p>'}</div>`)}
     ${A && B ? card('Cómo le habría ido', 'simChart', 'Base 100 · posiciones de hoy hacia atrás', `${segHTML('simR', RANGES_DAILY)}<div class="chart-box tall"><canvas id="cSim"></canvas></div>`) : ''}
     ${card('Posiciones a simular', 'simEdit', 'Monto en US$ por posición', `<div class="list">${pos}</div>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px"><select class="sel" id="simAddSel">${avail.map(s => `<option value="${esc(s)}">${esc(s)} · ${esc(cand[s].name)} (${esc(cand[s].sector)})</option>`).join('')}</select>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px"><input class="sel" id="simFind" type="search" placeholder="Buscar entre ${avail.length} activos: ticker, empresa o sector" value="${esc(S.simFind)}" autocomplete="off">
+      <select class="sel" id="simAddSel">${simOptions(avail, cand)}</select>
       <div style="display:flex;gap:8px"><input class="sel" id="simAddAmt" type="number" inputmode="decimal" min="0" step="10" value="100" aria-label="Monto a agregar"><button class="info" id="simAddBtn" style="width:auto;border-radius:10px;padding:0 16px;height:40px">Agregar</button></div></div>`)}
     <p class="vsub" style="margin-top:10px">Simulación con precios históricos y supuestos de largo plazo: no predice resultados ni es una recomendación. No considera comisiones ni impuestos.</p>`;
+}
+function simOptions(avail, cand) {
+  const qy = S.simFind.trim().toLowerCase(), by = {};
+  avail.filter(s => !qy || (s + ' ' + cand[s].name + ' ' + cand[s].sector).toLowerCase().includes(qy)).forEach(s => (by[cand[s].sector] = by[cand[s].sector] || []).push(s));
+  const groups = Object.keys(by).sort();
+  return groups.length ? groups.map(g => `<optgroup label="${esc(g)}">${by[g].map(s => `<option value="${esc(s)}">${esc(s)} · ${esc(cand[s].name)}</option>`).join('')}</optgroup>`).join('') : '<option value="">Sin resultados</option>';
 }
 /* ---------- ANÁLISIS POR ACCIÓN (dentro de Cartera) */
 const REC = { strong_buy: 'Compra fuerte', buy: 'Compra', hold: 'Mantener', underperform: 'Bajo el mercado', sell: 'Venta', none: '—' };
@@ -1292,6 +1398,7 @@ function assetSheet(s) {
   openSheet(`<div class="sh-head"><div><h3>${esc(x.name)}</h3><small>${esc(s.replace('^', ''))}${h ? ' · ' + esc(h.sector) : ''} · ${x.time} NY</small></div>
       <button class="close" data-close aria-label="Cerrar">✕</button></div>
     <div class="sh-price">${fmtPrice(s, x.price)} <span class="${inv ? dir(-x.chgPct) : dir(x.chgPct)}" style="font-size:16px;font-weight:620">${arrow(x.chgPct)}${chgTxt(s, x)}</span></div>
+    ${(() => { const e = extOf(s); return e ? `<div style="font-size:13.5px;color:var(--ink-2);margin-top:2px">${e.lab === 'Pre' ? 'Pre-mercado' : 'Post-mercado'}: <b>${usd(e.px)}</b> <span class="${dir(e.pct)}">${pct(e.pct, 2)}</span> <span style="color:var(--muted)">· ${esc(e.time || '')}</span> ${ti('ext')}</div>` : ''; })()}
     ${TIPS[s] ? `<p class="sh-text" style="font-size:13.5px;margin:6px 0 10px">${esc(TIPS[s])}</p>` : '<div style="height:10px"></div>'}
     ${segHTML('aRange', ranges)}
     <div class="chart-box"><canvas id="cAsset"></canvas></div>
@@ -1307,6 +1414,12 @@ function assetSheet(s) {
         ${kv('Peso', pct(h.weight, 1, false))}${kv('Riesgo ' + ti('riskContrib'), pct(h.riskContrib, 1, false), h.riskContrib > h.weight * 1.4 ? 'down' : '')}${kv('Beta', nf(h.beta, 2))}
         ${kv('Volatilidad', pct(h.vol, 0, false))}${kv('ρ Petróleo', nf(h.corrOil, 2))}${kv('ρ Tasa 10Y', nf(h.corrRates, 2))}</div>
       ${e ? `<div class="callout">Retorno esperado a 10 años: <b>${pct(e.er, 1, false)}</b> anual = dividendo ${pct(e.dy, 1, false)} + crecimiento ${pct(e.g10, 1)} + ajuste de múltiplo ${pct(e.rerate, 1)}${e.pe ? ` (P/U ${nf(e.pe, 1)}x)` : ''}. <span style="color:var(--muted)">${esc(e.method)}</span></div>` : ''}` : ''}
+    ${(() => { const t = D.tech && D.tech[s]; if (!t) return ''; const [tl, tc] = trendLab(t.trend), mc = t.macdCross;
+      return `<div class="sh-sec" style="display:flex;gap:6px;align-items:center">Lectura técnica ${ti('tech')}</div>
+      <div class="kv">${kv('Tendencia', `<span class="pill ${tc}">${tl} ${t.trend}/5</span>`)}${kv('MACD', `<span class="${dir(t.macdHist)}">${t.macdHist > 0 ? 'Positivo' : 'Negativo'}</span>`)}${kv('%B Bollinger', nf(t.pctB, 2))}
+        ${kv('ATR (1 día)', pct(t.atrPct, 1, false))}${kv('Stop 2×ATR', usd(t.stop))}${kv('Vol. relativo', t.volRel != null ? nf(t.volRel, 2) + '×' : '—')}
+        ${kv('Soporte 20d', usd(t.sup20))}${kv('Resist. 20d', usd(t.res20))}${kv('Fuerza rel. 3M', pct(t.rs3m, 1), dir(t.rs3m))}</div>
+      <div class="callout">${mc && mc.days <= 10 ? `MACD cruzó ${mc.up ? 'al alza' : 'a la baja'} ${mc.days === 0 ? 'hoy' : 'hace ' + mc.days + ' días'}. ` : ''}${t.cross && t.cross.days != null ? `MM50 ${t.cross.golden ? 'sobre' : 'bajo'} MM200 desde hace ${t.cross.days} días (${t.cross.golden ? 'cruce dorado' : 'cruce de la muerte'}). ` : ''}Medias: MM20 ${usd(t.ma20)} · MM50 ${usd(t.ma50)}${t.ma200 ? ' · MM200 ' + usd(t.ma200) : ''}.</div>`; })()}
     ${(() => { const ns = D.news ? newsFor([s]).slice(0, 4) : []; return ns.length ? `<div class="sh-sec" style="display:flex;gap:6px;align-items:center">Noticias ${ti('news')}</div>
       <div class="card" style="padding:0 14px 14px;margin-top:6px"><div class="nlist" style="margin-bottom:-14px">${ns.map(n => newsItem(n)).join('')}</div></div>` : ''; })()}`);
   drawAsset();
@@ -1341,7 +1454,8 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('[data-nall]')) { S.nall = !S.nall; render(); return; }
   const sk = e.target.closest('[data-sortk]');
-  if (sk) { S.sort = sk.dataset.sortk; render(); return; }
+  if (sk) { const c = sk.dataset.sortk; if (S.sort === c) S.sortDir = -S.sortDir; else { S.sort = c; S.sortDir = c === 'sym' ? 1 : -1; } render(); return; }
+  if (e.target.closest('[data-sortdir]')) { S.sortDir = -S.sortDir; render(); return; }
   const cv = e.target.closest('[data-cv]');
   if (cv) { S.cv = cv.dataset.cv; render(false); return; }
   const sd = e.target.closest('[data-simdel]');
@@ -1357,6 +1471,9 @@ document.addEventListener('click', e => {
   if (a) { assetSheet(a.dataset.asset); return; }
   const g = e.target.closest('[data-goto]');
   if (g) { S.tab = g.dataset.goto; try { localStorage.setItem('movil-tab', S.tab); } catch (_) {} render(false); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'simFind') { S.simFind = e.target.value; const sel = $('#simAddSel'); if (sel && D.sim) { const cand = D.sim.cand; sel.innerHTML = simOptions(Object.keys(cand).filter(s => !(s in S.sim)), cand); } }
 });
 document.addEventListener('change', e => {
   const id = e.target.id;

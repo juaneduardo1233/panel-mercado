@@ -77,6 +77,12 @@ section { margin-top: 34px; }
 .sec-head h2 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
 .sec-head p { margin: 0; color: var(--muted); font-size: 13px; }
 .grid { display: grid; gap: 14px; }
+.fut { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
+.fut > div { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+.fut .l { font-size: 11.5px; color: var(--muted); } .fut .v { font-size: 16px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.pill.up { background: color-mix(in srgb, var(--up) 16%, transparent); color: var(--up); }
+.pill.down { background: color-mix(in srgb, var(--down) 16%, transparent); color: var(--down); }
 .nbox { max-height: 640px; overflow-y: auto; margin: 0 -18px -16px; border-top: 1px solid var(--grid); }
 .news { display: block; text-decoration: none; color: inherit; border-bottom: 1px solid var(--grid); padding: 10px 18px; }
 .news:hover { background: var(--surface-2); }
@@ -208,7 +214,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; border-top: 1px
     <nav class="jump">
       <a href="#senales">Señales</a><a href="#indices">Índices</a><a href="#tasas">Tasas</a>
       <a href="#credito">Crédito y volatilidad</a><a href="#energia">Energía vs tech</a>
-      <a href="#correlaciones">Correlaciones</a><a href="#monitor">Monitor</a><a href="#cartera">Mi cartera</a><a href="#analisis">Análisis</a><a href="#noticias">Noticias</a><a href="#simulador">Simulador</a><a href="#proyeccion">Proyección</a>
+      <a href="#correlaciones">Correlaciones</a><a href="#monitor">Monitor</a><a href="#cartera">Mi cartera</a><a href="#tecnico">Técnico</a><a href="#analisis">Análisis</a><a href="#noticias">Noticias</a><a href="#simulador">Simulador</a><a href="#proyeccion">Proyección</a>
     </nav>
     <span class="spacer"></span>
     <span class="meta" id="upd">Cargando…</span>
@@ -232,7 +238,7 @@ let D = null, charts = {}, nextAt = 0;
 const S = { perf: '6M', rates: '1A', credit: '1A', vix: '6M', corrPair: 'XLE_XLK', corr: '1A', energy: '6M',
             sector: 'chgPct', matrix: '60d', monitor: 'indice', port: '1A', pf: '0', comp: null, sim: null, simBase: null, simR: '1A', sort: { k: 'mv', d: -1 },
             projH: '20', projScen: 'port', projAporte: '100', projMeta: '50000',
-            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0' };
+            projY: 100, projX0: 0, projX1: null, projLog: '0', projHidden: new Set(), nsym: '', nall: '0', tsort: { k: 'trend', d: -1 }, simFind: '' };
 try { const p = JSON.parse(localStorage.getItem('panel-proj') || '{}'); if (p.a) S.projAporte = p.a; if (p.m) S.projMeta = p.m; } catch (_) {}
 
 const nf = (v, d = 2) => v == null ? '—' : v.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -245,6 +251,83 @@ const q = s => D.quotes[s] || {};
 const PFS = () => [{ ...D.portfolio, name: 'Mi cartera', source: 'Excel', note: '' }, ...(D.others || [])];
 const PF = () => PFS()[+S.pf] || PFS()[0];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ------------------------------------------------------------------ trading */
+function extOf(s) {
+  const E = D.ext && D.ext.syms && D.ext.syms[s]; if (!E) return null;
+  const st = E.state || '';
+  if (/^PRE/.test(st) && E.pre) return { lab: 'Pre', px: E.pre, pct: E.prePct, time: E.preTime };
+  if ((/^POST/.test(st) || st === 'CLOSED') && E.post) return { lab: 'Post', px: E.post, pct: E.postPct, time: E.postTime };
+  return null;
+}
+function extHTML() {
+  const X = D.ext; if (!X) return '';
+  const st = X.state || '', pre = /^PRE/.test(st), post = /^POST/.test(st) || st === 'CLOSED';
+  const rows = D.portfolio.rows.map(r => [r, extOf(r.sym)]).filter(([, e]) => e && e.pct != null);
+  const imp = rows.reduce((a, [r, e]) => a + r.mv * e.pct, 0);
+  const movers = [...rows].sort((a, b) => Math.abs(b[1].pct) - Math.abs(a[1].pct)).slice(0, 6);
+  const title = pre ? 'Pre-mercado' : post ? 'Fuera de horario (after-hours)' : 'Futuros de índices';
+  return `<div class="card" style="margin-top:14px"><div class="card-head"><div><h3${ta(pre || post ? 'ext' : 'fut')}>${title}</h3><p class="sub">${pre ? 'Cómo se perfila la apertura' : post ? 'Movimientos después del cierre' : 'Operan casi 24 h · mercado en sesión regular'}</p></div>
+    ${rows.length ? `<div style="font-size:13px">Tus posiciones: <b class="${dir(imp)}">${usd(imp)}</b> estimado</div>` : ''}</div>
+    <div class="fut">${Object.values(X.fut || {}).map(f => `<div title="Futuro · ${esc(f.time)} NY"><div class="l">${esc(f.name)} (futuro)</div><div class="v ${dir(f.chgPct)}">${pct(f.chgPct, 2)}</div></div>`).join('')}</div>
+    ${movers.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${movers.map(([r, e]) => `<span class="pill ${dir(e.pct)}" title="${e.lab} ${nf(e.px, 2)} · ${esc(e.time || '')}">${esc(r.sym)} ${pct(e.pct, 2)}</span>`).join('')}</div>` : ''}</div>`;
+}
+const trendLab = n => n >= 4 ? ['Alcista', 'up'] : n <= 1 ? ['Bajista', 'down'] : ['Mixta', ''];
+function techRows(P) {
+  const T = D.tech || {};
+  return P.rows.filter(r => T[r.sym]).map(r => { const t = T[r.sym], e = extOf(r.sym);
+    return { ...r, ...t, rsi: r.rsi, ext: e ? e.pct : null, extO: e, risk: t.stop != null ? r.shares * Math.max(0, r.price - t.stop) : null }; });
+}
+function techRead(rows, total) {
+  const out = [], li = (h, c = 'var(--s1)') => `<li style="--c:${c}">${h}</li>`, L = a => a.map(r => `<b>${esc(r.sym)}</b>`).join(', ');
+  const os = rows.filter(r => r.rsi != null && r.rsi <= 30), ob = rows.filter(r => r.rsi != null && r.rsi >= 70);
+  if (os.length) out.push(li(`Sobreventa (RSI ≤ 30): ${L(os)}. Caídas fuertes y recientes; a veces anticipan un rebote, pero en tendencia bajista pueden seguir.`, 'var(--s3)'));
+  if (ob.length) out.push(li(`Sobrecompra (RSI ≥ 70): ${L(ob)}. Subieron rápido; es común que consoliden o corrijan.`, 'var(--s4)'));
+  const mu = rows.filter(r => r.macdCross && r.macdCross.up && r.macdCross.days <= 5), md = rows.filter(r => r.macdCross && !r.macdCross.up && r.macdCross.days <= 5);
+  if (mu.length) out.push(li(`MACD cruzó al alza (últimos 5 días): ${L(mu)}. El impulso de corto plazo mejora.`, 'var(--up)'));
+  if (md.length) out.push(li(`MACD cruzó a la baja (últimos 5 días): ${L(md)}. El impulso de corto plazo se debilita.`, 'var(--down)'));
+  const gc = rows.filter(r => r.cross && r.cross.golden && r.cross.days != null && r.cross.days <= 20), dc = rows.filter(r => r.cross && !r.cross.golden && r.cross.days != null && r.cross.days <= 20);
+  if (gc.length) out.push(li(`Cruce dorado reciente (MM50 sobre MM200): ${L(gc)}. Señal clásica de cambio a tendencia alcista de mediano plazo.`, 'var(--up)'));
+  if (dc.length) out.push(li(`Cruce de la muerte reciente (MM50 bajo MM200): ${L(dc)}. Señal clásica de tendencia bajista de mediano plazo.`, 'var(--down)'));
+  const ns = rows.filter(r => r.atr && r.price - r.sup20 <= r.atr * 0.75), nr = rows.filter(r => r.atr && r.res20 - r.price <= r.atr * 0.75);
+  if (ns.length) out.push(li(`Cerca del soporte de 20 días: ${L(ns)}. Si lo pierde, el siguiente nivel suele ser el mínimo de 52 semanas.`, 'var(--s2)'));
+  if (nr.length) out.push(li(`Cerca de la resistencia de 20 días: ${L(nr)}. Superarla con volumen se lee como ruptura alcista.`, 'var(--s2)'));
+  const vr = rows.filter(r => r.volRel != null && r.volRel >= 1.8);
+  if (vr.length) out.push(li(`Volumen inusual (≥ 1,8× el promedio): ${L(vr)}. Suele acompañar noticias o movimientos institucionales.`, 'var(--s5)'));
+  const risk = rows.reduce((a, r) => a + (r.risk || 0), 0), big = rows.filter(r => r.risk && total && r.risk / total > 0.02);
+  out.push(li(`Riesgo total hasta los stops de referencia: <b>${usd(risk)}</b> (${pct(risk / total, 1, false)} de la cartera)${big.length ? `. Arriesgan más de 2% de la cartera: ${L(big)}` : '. Ninguna posición arriesga más de 2% de la cartera.'}`, 'var(--s1)'));
+  return out;
+}
+function techHTML() {
+  const P = PF(), rows0 = techRows(P), total = P.totals.mv;
+  if (!rows0.length) return '';
+  const hasExt = rows0.some(r => r.extO), { k, d } = S.tsort;
+  const cols = [['sym', 'Activo'], ['price', 'Precio'], ...(hasExt ? [['ext', 'Pre/Post']] : []), ['trend', 'Tendencia'], ['rsi', 'RSI'], ['macdHist', 'MACD'], ['pctB', '%B'],
+    ['atrPct', 'ATR %'], ['stop', 'Stop 2×ATR'], ['risk', 'Riesgo al stop'], ['sup20', 'Soporte 20d'], ['res20', 'Resist. 20d'], ['volRel', 'Vol. rel.'], ['rs3m', 'Fuerza rel. 3M']];
+  const rows = [...rows0].sort((a, b) => { const x = a[k], y = b[k];
+    if (typeof x === 'string') return d * String(y).localeCompare(String(x)) * -1;
+    if (x == null) return 1; if (y == null) return -1; return d < 0 ? y - x : x - y; });
+  const f2 = v => v == null ? '—' : nf(v, 2);
+  return `<section id="tecnico"><div class="sec-head"><h2>Técnico</h2><p>Indicadores de trading de ${S.pf === '0' || PFS()[+S.pf] == null ? 'tus posiciones' : 'las posiciones de ' + esc(P.name)} · precios diarios · no son recomendaciones</p></div>
+    <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,2.2fr)">
+      <div class="card"><h3${ta('techRead')}>Lectura técnica</h3><p class="sub">Hechos destacados</p><ul class="insights">${techRead(rows0, total).join('')}</ul></div>
+      <div class="card"><h3>Indicadores por acción</h3><p class="sub">Haz clic en un encabezado para ordenar (otra vez para invertir)</p>
+        <div class="tbl-wrap"><table class="t" id="techTbl"><thead><tr>${cols.map(([c, l]) => `<th data-tsort="${c}"${ta('tc_' + c)} class="${k === c ? 'sorted' : ''}">${l}${k === c ? (d > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map(r => { const [tl, tc] = trendLab(r.trend), mc = r.macdCross; return `<tr><td><span class="sym">${esc(r.sym)}</span><span class="nm">${esc(r.name)}</span></td><td>${nf(r.price, 2)}</td>
+          ${hasExt ? `<td>${r.extO ? `<span class="${dir(r.extO.pct)}">${pct(r.extO.pct, 2)}</span> <small style="color:var(--muted)">${r.extO.lab}</small>` : '—'}</td>` : ''}
+          <td><span class="pill ${tc}">${tl} ${r.trend}/5</span></td><td class="${r.rsi >= 70 ? 'down' : r.rsi <= 30 ? 'up' : ''}">${nf(r.rsi, 0)}</td>
+          <td class="${dir(r.macdHist)}">${r.macdHist > 0 ? 'Positivo' : 'Negativo'}${mc && mc.days <= 5 ? ` <small>· cruce ${mc.up ? '↑' : '↓'} ${mc.days === 0 ? 'hoy' : mc.days + 'd'}</small>` : ''}</td>
+          <td class="${r.pctB > 1 ? 'down' : r.pctB < 0 ? 'up' : ''}">${nf(r.pctB, 2)}</td><td>${pct(r.atrPct, 1, false)}</td><td>${f2(r.stop)}</td>
+          <td>${r.risk != null ? usd(r.risk) + ` <small style="color:var(--muted)">${pct(r.risk / total, 1, false)}</small>` : '—'}</td>
+          <td>${f2(r.sup20)}</td><td>${f2(r.res20)}</td><td class="${r.volRel >= 1.8 ? 'up' : ''}">${r.volRel != null ? nf(r.volRel, 2) + '×' : '—'}</td><td class="${dir(r.rs3m)}">${pct(r.rs3m, 1)}</td></tr>`; }).join('')}
+        </tbody></table></div></div></div></section>`;
+}
+function simOptions(avail, cand) {
+  const qy = S.simFind.trim().toLowerCase(), by = {};
+  avail.filter(s => !qy || (s + ' ' + cand[s].name + ' ' + cand[s].sector).toLowerCase().includes(qy)).forEach(s => (by[cand[s].sector] = by[cand[s].sector] || []).push(s));
+  const groups = Object.keys(by).sort();
+  return groups.length ? groups.map(g => `<optgroup label="${esc(g)}">${by[g].map(s => `<option value="${esc(s)}">${esc(s)} · ${esc(cand[s].name)}</option>`).join('')}</optgroup>`).join('') : '<option value="">Sin resultados</option>';
+}
 
 /* ------------------------------------------------------------------ noticias */
 const ago = t => { const m = Math.max(1, Math.round((Date.now() / 1000 - t) / 60));
@@ -426,6 +509,22 @@ const TIPS = {
   'newsTop': 'Las notas más relevantes de los últimos 3 días, traducidas al español con su resumen. Se eligen porque nombran a la empresa, vienen de una fuente reconocida (Reuters, Bloomberg, Barron\'s, CNBC…), son recientes y son de tus posiciones con más peso. Traducción automática: ante una duda, toca para abrir la nota original.',
   'newsMkt': 'Noticias generales en español de los últimos 2 días (Google Noticias): bolsa, Reserva Federal, inflación, petróleo y dólar.',
   'earnCal': 'Próximas fechas en que las empresas de la cartera publican sus resultados trimestrales: suelen ser los días de mayor movimiento. "Estimada" = la empresa aún no confirma el día. UPA esp. = utilidad por acción que esperan los analistas.',
+  'ext': 'Precios fuera del horario regular (9:30–16:00 hora de Nueva York). Pre-mercado: 4:00–9:30. Post-mercado (after-hours): 16:00–20:00. Hay menos operaciones, así que los precios son más volátiles y pueden cambiar al abrir. Los futuros de índices operan casi 24 h y anticipan cómo abrirá el mercado.',
+  'fut': 'Futuros de los índices (contratos E-mini): operan casi 24 horas, de domingo a viernes. Su variación frente al cierre anterior anticipa si el mercado abrirá al alza o a la baja.',
+  'techRead': 'Hechos técnicos que suelen mirar los traders: sobrecompra o sobreventa, cruces recientes de MACD y de medias de 50/200 días, precio cerca de soporte o resistencia, volumen inusual y riesgo hasta los stops. Contexto, no señales de compra o venta.',
+  'tc_trend': 'Cuántas de 5 condiciones alcistas se cumplen: precio sobre MM20, MM50 y MM200, MACD positivo y MM50 sobre MM200. 4–5 = alcista, 0–1 = bajista.',
+  'tc_rsi': 'Índice de fuerza relativa de 14 días (0–100). Sobre 70 = sobrecompra; bajo 30 = sobreventa.',
+  'tc_macdHist': 'MACD = media exponencial de 12 días − la de 26. Positivo si está sobre su señal (media de 9 días): impulso alcista. Se indica si hubo un cruce en los últimos 5 días.',
+  'tc_pctB': 'Posición del precio dentro de las bandas de Bollinger de 20 días: 0 = banda inferior, 1 = superior. Sobre 1 o bajo 0 = movimiento extremo.',
+  'tc_atrPct': 'ATR 14: rango verdadero promedio de 14 días como % del precio. Cuánto se mueve la acción en un día normal.',
+  'tc_stop': 'Stop de referencia = precio − 2 × ATR. Nivel que muchos traders usan para limitar pérdidas sin que el ruido diario los saque de la posición.',
+  'tc_risk': 'Cuánto perderías si el precio llegara al stop de referencia (acciones × distancia al stop) y su % de la cartera. Regla común: no más de 1–2% por posición.',
+  'tc_sup20': 'Soporte: mínimo de los últimos 20 días.', 'tc_res20': 'Resistencia: máximo de los últimos 20 días.',
+  'tc_volRel': 'Volumen de hoy ÷ promedio de 20 días. Sobre 1,8× = inusual. Durante la sesión el volumen de hoy es parcial.',
+  'tc_rs3m': 'Fuerza relativa: rendimiento de 3 meses de la acción frente al S&P 500. Positivo = le gana al mercado.',
+  'tc_ext': 'Variación en el pre-mercado o post-mercado frente al último cierre regular.',
+  'tc_price': 'Último precio de la sesión regular.', 'tc_sym': 'Símbolo y nombre de la acción.',
+  'simFind': 'Escribe parte del símbolo, del nombre o del sector para filtrar la lista de activos que puedes agregar.',
   'holdings': 'Detalle por posición. Cantidad = número de acciones (incluye fracciones). P. prom. = precio promedio pagado por acción. Valor = cantidad × precio actual; Peso = % del valor de la cartera. Haz clic en un encabezado para ordenar.',
   'h_shares': 'Número de acciones que tienes (incluye fracciones).', 'h_avg': 'Precio promedio pagado por acción (costo promedio de tus compras).',
   'h_price': 'Precio actual de la acción.',
@@ -595,8 +694,8 @@ function render() {
   hideTip();
   const app = $('#app');
   const y = window.scrollY;
-  app.innerHTML = [kpisHTML(), signalsHTML(), indicesHTML(), ratesHTML(), creditHTML(), energyHTML(),
-                   corrHTML(), sectorsHTML(), monitorHTML(), portfolioHTML(), analysisHTML(), newsHTML(), simHTML(), projHTML(), footerHTML()].join('');
+  app.innerHTML = [kpisHTML(), extHTML(), signalsHTML(), indicesHTML(), ratesHTML(), creditHTML(), energyHTML(),
+                   corrHTML(), sectorsHTML(), monitorHTML(), portfolioHTML(), techHTML(), analysisHTML(), newsHTML(), simHTML(), projHTML(), footerHTML()].join('');
   window.scrollTo(0, y);
   drawAll();
   header();
@@ -1045,7 +1144,8 @@ function simControls(P, cand, base) {
     <div class="tbl-wrap"><table class="t"><thead><tr><th>Activo</th><th>Sector</th><th>Valor actual</th><th>Monto simulado</th><th>Cambio</th><th${ta('t_weight')}>Peso</th><th${ta('h_riskContrib')}>Contrib. riesgo</th><th${ta('s_er')}>Ret. esperado</th><th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><td><b>Total</b></td><td></td><td><b>${usd(Object.values(base).reduce((a, b) => a + b, 0), 0)}</b></td><td><b>${usd(total, 0)}</b></td><td colspan="5"></td></tr></tfoot></table></div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px"><b${ta('s_add')}>Agregar activo:</b>
-      <select class="sel" id="simAddSel">${avail.map(s => `<option value="${esc(s)}">${esc(s)} · ${esc(cand[s].name)} (${esc(cand[s].sector)})</option>`).join('')}</select>
+      <input class="sel" id="simFind" type="search" placeholder="Buscar entre ${avail.length} activos" value="${esc(S.simFind)}" autocomplete="off"${ta('simFind')} style="width:190px">
+      <select class="sel" id="simAddSel">${simOptions(avail, cand)}</select>
       <input class="num" id="simAddAmt" type="number" min="0" step="10" value="100" aria-label="Monto a agregar"> <button class="btn" id="simAddBtn">Agregar</button></div></div>`;
 }
 
@@ -1401,6 +1501,7 @@ function applyProjZoom() {
 /* ------------------------------------------------------------------ events */
 document.addEventListener('input', e => {
   const id = e.target.id;
+  if (id === 'simFind') { S.simFind = e.target.value; const sel = $('#simAddSel'); if (sel && D.sim) { const cand = D.sim.cand; sel.innerHTML = simOptions(Object.keys(cand).filter(s => !(s in S.sim)), cand); } return; }
   if (id !== 'projY' && id !== 'projX0' && id !== 'projX1') return;
   const v = +e.target.value;
   if (id === 'projY') S.projY = v;
@@ -1411,6 +1512,8 @@ document.addEventListener('input', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('.seg button');
   if (b) { S[b.parentElement.dataset.key] = b.dataset.v; render(); return; }
+  const ts = e.target.closest('#techTbl th[data-tsort]');
+  if (ts) { const k = ts.dataset.tsort; S.tsort = { k, d: S.tsort.k === k ? -S.tsort.d : (k === 'sym' ? 1 : -1) }; render(); return; }
   const th = e.target.closest('#holdTbl th[data-sort]');
   if (th) { const k = th.dataset.sort; S.sort = { k, d: S.sort.k === k ? -S.sort.d : -1 }; render(); return; }
   const sd = e.target.closest('[data-simdel]');

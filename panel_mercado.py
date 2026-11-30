@@ -116,6 +116,15 @@ SIM_ETFS = {"SPY": "Índice S&P 500", "QQQ": "Índice Nasdaq 100", "IWM": "Índi
             "XLRE": "Inmobiliario", "XLC": "Comunicaciones", "SMH": "Semiconductores",
             "SHY": "Renta fija", "IEF": "Renta fija", "TLT": "Renta fija", "LQD": "Renta fija", "HYG": "Renta fija"}
 
+# Universo adicional que el simulador ofrece (grandes empresas y ETFs populares); no aparecen en otras secciones
+SIM_EXTRA = """AAPL MSFT NVDA AMZN GOOGL META TSLA AVGO BRK-B JPM V MA UNH XOM LLY JNJ WMT PG HD COST ORCL NFLX CRM ADBE
+AMD INTC QCOM TXN MU AMAT LRCX KLAC ASML TSM ARM PLTR SNOW NOW SHOP UBER ABNB PYPL COIN MSTR DIS NKE SBUX MCD KO PEP
+PM MO ABBV MRK PFE BMY AMGN GILD TMO ISRG MDT CVS CVX COP SLB OXY EOG BA CAT DE GE HON LMT RTX UPS UNP GS MS BAC C
+WFC SCHW BLK AXP T VZ TMUS NEE DUK SO O VICI PLD AMT SPG IBM CSCO ANET PANW CRWD FTNT NET DDOG MRVL DELL HOOD RDDT
+SOFI NU MELI BABA PDD SPOT VTI VT VXUS VEA VWO EFA EEM SCHD VIG VYM JEPI JEPQ QQQM SOXX ARKK GLD SLV IAU BND AGG
+TIP VNQ IBIT ETHA""".split()
+FUTURES = {"ES=F": "S&P 500", "NQ=F": "Nasdaq 100", "YM=F": "Dow Jones", "RTY=F": "Russell 2000"}
+
 session = requests.Session()
 session.headers.update(UA)
 # FRED (Akamai) corta la conexión con User-Agents de navegador o desconocidos;
@@ -137,8 +146,9 @@ def yahoo_chart(sym, rng="2y", interval="1d"):
             if r.status_code == 200:
                 res = r.json()["chart"]["result"][0]
                 ts = res.get("timestamp") or []
-                closes = res["indicators"]["quote"][0].get("close") or []
-                return {"meta": res["meta"], "t": ts, "c": closes}
+                qd = res["indicators"]["quote"][0]
+                return {"meta": res["meta"], "t": ts, "c": qd.get("close") or [],
+                        "h": qd.get("high") or [], "l": qd.get("low") or [], "v": qd.get("volume") or []}
         except Exception:
             pass
         time.sleep(1 + attempt)
@@ -332,11 +342,14 @@ def fundamentals(syms):
         cache = None
     try:
         crumb = yahoo_crumb()
-        r = session.get("https://query1.finance.yahoo.com/v7/finance/quote",
-                        params={"symbols": ",".join(syms), "crumb": crumb}, timeout=20)
-        r.raise_for_status()
+        res = []
+        for i in range(0, len(syms), 60):  # en tandas: la URL tiene un largo máximo
+            r = session.get("https://query1.finance.yahoo.com/v7/finance/quote",
+                            params={"symbols": ",".join(syms[i:i + 60]), "crumb": crumb}, timeout=20)
+            r.raise_for_status()
+            res += r.json()["quoteResponse"]["result"]
         out = {}
-        for x in r.json()["quoteResponse"]["result"]:
+        for x in res:
             dy = x.get("dividendYield")
             out[x["symbol"]] = {
                 "type": x.get("quoteType"), "epsTtm": x.get("epsTrailingTwelveMonths"),
@@ -649,6 +662,9 @@ def build(cfg):
         if h["sym"] not in names:
             names[h["sym"]] = holding_info(h["sym"], prof)[0]
             groups[h["sym"]] = "cartera"
+    extra = [s for s in SIM_EXTRA if s not in names]
+    for s in extra:
+        names[s], groups[s] = s, "sim"
     symbols = list(names)
 
     with ThreadPoolExecutor(max_workers=10) as ex:
@@ -670,6 +686,8 @@ def build(cfg):
             ser.iloc[-1] = px
         frames[s] = ser
         meta[s] = d["meta"]
+        if groups.get(s) == "sim":
+            names[s] = d["meta"].get("shortName") or d["meta"].get("longName") or s
     if "^GSPC" not in frames:
         raise RuntimeError("No se pudo descargar el S&P 500 (¿sin conexión?)")
     cal = frames["^GSPC"].dropna().index
@@ -812,6 +830,14 @@ def build(cfg):
         log(f"análisis por acción no disponible: {e}")
         research = None
 
+    # ---- trading: indicadores técnicos de las posiciones y precios fuera de horario
+    try:
+        tech = build_technicals(eq_syms, daily, quotes)
+    except Exception as e:
+        log(f"indicadores técnicos no disponibles: {e}")
+        tech = None
+    ext = extended_hours(eq_syms)
+
     # ---- series para gráficos (2 años, alineadas)
     series = {s: series_list(df[s], 4) for s in df.columns}
     dates = [d.strftime("%Y-%m-%d") for d in df.index]
@@ -850,8 +876,113 @@ def build(cfg):
         "sectors": SECTOR_ETFS,
         "research": research,
         "sim": sim,
+        "tech": tech,
+        "ext": ext,
         "news": build_news(list(dict.fromkeys(h["sym"] for h in every)), names),
     }
+
+
+# ---------------------------------------------------------------- trading
+def _ema(x, n):
+    return x.ewm(span=n, adjust=False).mean()
+
+
+def build_technicals(syms, daily, quotes):
+    """Indicadores técnicos clásicos por acción, con máximos/mínimos/volumen diarios de Yahoo."""
+    out = {}
+    for s in syms:
+        d = daily.get(s)
+        if not d or not d["t"] or s not in quotes:
+            continue
+        idx = pd.to_datetime(d["t"], unit="s")
+        f = pd.DataFrame({"c": d["c"], "h": d["h"] or d["c"], "l": d["l"] or d["c"], "v": d["v"] or [None] * len(d["c"])},
+                         index=idx, dtype="float64").dropna(subset=["c"])
+        if len(f) < 60:
+            continue
+        px = quotes[s]["price"]
+        f.iloc[-1, f.columns.get_loc("c")] = px
+        c, h, l, v = f["c"], f["h"].fillna(f["c"]), f["l"].fillna(f["c"]), f["v"]
+        ma20, ma50, ma200 = c.rolling(20).mean(), c.rolling(50).mean(), c.rolling(200).mean()
+        # MACD 12-26-9: cruce de la línea con su señal en los últimos 10 días
+        macd = _ema(c, 12) - _ema(c, 26)
+        sig = _ema(macd, 9)
+        hist = macd - sig
+        cross = None
+        for k in range(1, 11):
+            if len(hist) > k and hist.iloc[-k] * hist.iloc[-k - 1] < 0:
+                cross = {"up": bool(hist.iloc[-k] > 0), "days": k - 1}
+                break
+        # Bollinger 20 días, 2 desviaciones: %B = posición dentro de la banda (0 = inferior, 1 = superior)
+        sd20 = c.rolling(20).std()
+        up_b, lo_b = ma20 + 2 * sd20, ma20 - 2 * sd20
+        pb = (px - lo_b.iloc[-1]) / (up_b.iloc[-1] - lo_b.iloc[-1]) if up_b.iloc[-1] > lo_b.iloc[-1] else None
+        # ATR 14 (rango verdadero promedio): cuánto se mueve la acción en un día normal
+        tr = pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1)
+        atr = tr.rolling(14).mean().iloc[-1]
+        # cruce dorado / de la muerte (MM50 vs MM200) y hace cuántos días ocurrió
+        gc = None
+        if ma200.notna().sum() > 5:
+            diff = (ma50 - ma200).dropna()
+            sgn = diff > 0
+            ch = sgn.ne(sgn.shift()).iloc[1:]
+            last = ch[ch].index[-1] if ch.any() else None
+            gc = {"golden": bool(sgn.iloc[-1]), "days": int((sgn.index > last).sum()) if last is not None else None}
+        vol20 = v.iloc[-21:-1].mean() if v.notna().sum() > 25 else None
+        spx = daily.get("^GSPC")
+        rs3 = None
+        if spx and spx["c"]:
+            sc = pd.Series(spx["c"], dtype="float64").dropna()
+            if len(sc) > 63 and len(c) > 63:
+                rs3 = (c.iloc[-1] / c.iloc[-64]) / (sc.iloc[-1] / sc.iloc[-64]) - 1
+        trend = sum([px > ma20.iloc[-1], px > ma50.iloc[-1], (px > ma200.iloc[-1]) if pd.notna(ma200.iloc[-1]) else False,
+                     hist.iloc[-1] > 0, ma50.iloc[-1] > ma200.iloc[-1] if pd.notna(ma200.iloc[-1]) else False])
+        out[s] = {
+            "ma20": clean(ma20.iloc[-1]), "ma50": clean(ma50.iloc[-1]), "ma200": clean(ma200.iloc[-1]),
+            "macd": clean(macd.iloc[-1]), "macdSig": clean(sig.iloc[-1]), "macdHist": clean(hist.iloc[-1]), "macdCross": cross,
+            "pctB": clean(pb, 3), "bbUp": clean(up_b.iloc[-1]), "bbLo": clean(lo_b.iloc[-1]),
+            "atr": clean(atr), "atrPct": clean(atr / px, 4) if atr and px else None,
+            "stop": clean(px - 2 * atr) if atr else None,
+            "sup20": clean(l.iloc[-20:].min()), "res20": clean(h.iloc[-20:].max()),
+            "volRel": clean(v.iloc[-1] / vol20, 2) if vol20 and pd.notna(v.iloc[-1]) and vol20 > 0 else None,
+            "rs3m": clean(rs3, 4), "cross": gc, "trend": int(trend),
+        }
+    log(f"Indicadores técnicos: {len(out)} acciones")
+    return out
+
+
+def extended_hours(syms):
+    """Pre-mercado / post-mercado de las posiciones y futuros de índices (operan casi 24 h)."""
+    try:
+        crumb = yahoo_crumb()
+        allsyms = list(FUTURES) + ["SPY", "QQQ", "DIA", "IWM"] + [s for s in syms if s not in ("SPY", "QQQ", "DIA", "IWM")]
+        res = []
+        for i in range(0, len(allsyms), 60):
+            r = session.get("https://query1.finance.yahoo.com/v7/finance/quote",
+                            params={"symbols": ",".join(allsyms[i:i + 60]), "crumb": crumb}, timeout=20)
+            r.raise_for_status()
+            res += r.json()["quoteResponse"]["result"]
+    except Exception as e:
+        log(f"Pre/post mercado no disponible ({e})")
+        return None
+    out, fut = {}, {}
+    state = None
+    for x in res:
+        s = x["symbol"]
+        if s in FUTURES:
+            fut[s] = {"name": FUTURES[s], "price": clean(x.get("regularMarketPrice")),
+                      "chgPct": clean((x.get("regularMarketChangePercent") or 0) / 100, 6),
+                      "time": datetime.fromtimestamp(x.get("regularMarketTime", 0), NY).strftime("%d-%m %H:%M")}
+            continue
+        if s == "SPY":
+            state = x.get("marketState")
+        e = {"state": x.get("marketState"), "close": clean(x.get("regularMarketPrice"))}
+        for k, kk in (("pre", "preMarket"), ("post", "postMarket")):
+            if x.get(kk + "Price"):
+                e[k] = clean(x[kk + "Price"])
+                e[k + "Pct"] = clean((x.get(kk + "ChangePercent") or 0) / 100, 6)
+                e[k + "Time"] = datetime.fromtimestamp(x.get(kk + "Time", 0), NY).strftime("%d-%m %H:%M")
+        out[s] = e
+    return {"state": state, "fut": fut, "syms": out}
 
 
 # ---------------------------------------------------------------- noticias
@@ -1264,6 +1395,11 @@ def build_sim_candidates(pfs, df, quotes):
     for s, sec in SIM_ETFS.items():
         if s in df:
             cand.setdefault(s, {"name": quotes.get(s, {}).get("name", s), "sector": sec})
+    extra = [s for s in SIM_EXTRA if s not in cand and s in df]
+    prof = profiles([s for s in extra if s not in HOLDING_INFO])
+    for s in extra:
+        n, sec = holding_info(s, prof)
+        cand[s] = {"name": n if n != s else quotes.get(s, {}).get("name", s), "sector": sec}
     cand = {s: c for s, c in cand.items() if s in df and quotes.get(s, {}).get("price")}
     fund = fundamentals(list(cand))
     for s, c in cand.items():
