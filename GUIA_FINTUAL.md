@@ -63,6 +63,37 @@ y **de inmediato** cuando llega un certificado de Fintual.
 
 Si el token vence o falla, te llega un correo y el panel sigue con la actualización de respaldo de GitHub.
 
+## Agregar la cartera de otra persona (por ejemplo, un familiar)
+
+Sirve si esa persona también invierte en **Fintual Acciones** y está de acuerdo. Sus certificados llegan a
+su correo, se reenvían solos a tu Gmail y el script los guarda aparte: nunca se mezclan con los tuyos.
+
+**Respeta el orden: primero los pasos 1 a 3 y después el reenvío.** Si su certificado llega antes de que el
+script la conozca, el script lo tomaría como tuyo (se arregla pidiendo de nuevo tu certificado de transacciones).
+
+1. En https://script.google.com abre `Panel Fintual`, reemplaza todo `Código.gs` por el nuevo
+   **`gmail_fintual.gs`** y guarda. La clave y el token no se pierden.
+2. **Configuración del proyecto › Propiedades del script › Agregar propiedad**
+   - Propiedad: `CARTERA_2` · Valor: `Nombre | correo@gmail.com` (el correo donde esa persona recibe a Fintual)
+   - Para más personas: `CARTERA_3`, `CARTERA_4`…
+   - Ejecuta **`verCarteras`**: debe mostrar el nombre con "sin certificado todavía".
+3. **Implementar › Gestionar implementaciones** → lápiz → Versión: **Nueva versión** → **Implementar**.
+   La URL no cambia, así que en GitHub no hay que tocar nada.
+4. En el Gmail **de esa persona** (desde un computador):
+   - **Configuración › Ver toda la configuración › Reenvío y correo POP/IMAP › Agregar una dirección de
+     reenvío** → tu Gmail. A ti te llega un correo de confirmación: ábrelo y acepta.
+   - Deja marcado **Inhabilitar el reenvío**: así no se reenvía todo su correo, solo lo del filtro.
+   - **Filtros y direcciones bloqueadas › Crear un filtro nuevo** → De: `fintual` · marca
+     **Contiene archivos adjuntos** → **Crear filtro** → **Reenviarlo a** tu Gmail.
+   - ¿No usa Gmail, o prefiere no automatizarlo? Basta con que te **reenvíe a mano** el correo con el PDF.
+5. En la app de Fintual de esa persona, pedir el **certificado de transacciones y eventos de capital en
+   Acciones** (Enviar a mi mail). Te llega el aviso "Panel actualizado desde Fintual · Nombre" y en 2–3
+   minutos aparece su cartera en el selector del panel.
+
+**Privacidad:** quien tenga la contraseña del panel ve todas las carteras, la tuya y la de esa persona.
+
+**En el Mac:** `.venv/bin/python fintual.py certificados/<su archivo>.pdf --guardar --cartera "Nombre"`
+
 ## Si algo falla
 - **Te llega "No pude leer un certificado de Fintual":** en Apps Script ejecuta `probarUltimoCertificado`
   y revisa el Registro de ejecución (muestra cuántas compras/filas leyó).

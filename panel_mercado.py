@@ -560,12 +560,13 @@ def market_status(now=None):
 POS_LOCAL = os.path.join(BASE, "posiciones_fintual.json")   # Mac: importadas con fintual.py (fuera de git)
 
 
-def fintual_positions():
-    """Posiciones importadas de los certificados de Fintual. Tienen prioridad sobre el Excel y el
-    secreto porque reflejan cada compra (incluidas las fracciones en las bajadas).
+_FINTUAL = None   # respuesta de Fintual de esta actualización (la usan la cartera propia y las demás)
+
+
+def fintual_data():
+    """Respuesta del script de Gmail (nube) o posiciones_fintual.json (Mac); {} si no hay.
     - Nube: se piden al script de Gmail del usuario (FINTUAL_URL + FINTUAL_KEY, secretos de GitHub).
     - Mac: posiciones_fintual.json, creado con  fintual.py <certificado> --guardar"""
-    data = None
     url, key = os.environ.get("FINTUAL_URL", "").strip(), os.environ.get("FINTUAL_KEY", "").strip()
     if url and key:
         try:
@@ -573,22 +574,33 @@ def fintual_positions():
             r.raise_for_status()
             data = r.json()
             if data.get("error"):
-                raise ValueError(data["error"])
+                log("Fintual: la cartera propia no tiene posiciones o la clave no es válida")
+            return data
         except Exception as e:
             log(f"Posiciones de Fintual no disponibles ({type(e).__name__}); se usan las anteriores")
-            data = None
-    elif os.path.exists(POS_LOCAL):
-        data = _load_json(POS_LOCAL, None)
-    if not data or not data.get("positions"):
-        return None
+            return {}
+    return _load_json(POS_LOCAL, {})
+
+
+def clean_positions(raw):
     out = []
-    for x in data["positions"]:
+    for x in raw or []:
         try:
             sym, units = str(x["sym"]).strip().upper().replace(".", "-"), float(x["units"])
+            avg = float(x.get("avg") or 0)
         except (KeyError, TypeError, ValueError):
             continue
         if re.match(r"^[A-Z][A-Z0-9\-]{0,9}$", sym) and units > 0:
-            out.append({"sym": sym, "shares": units, "avg": float(x.get("avg") or 0), "xl_price": None})
+            out.append({"sym": sym, "shares": units, "avg": avg, "xl_price": None})
+    return out
+
+
+def fintual_positions():
+    """Posiciones importadas de los certificados de Fintual. Tienen prioridad sobre el Excel y el
+    secreto porque reflejan cada compra (incluidas las fracciones en las bajadas)."""
+    global _FINTUAL
+    _FINTUAL = data = fintual_data()
+    out = clean_positions(data.get("positions"))
     if out:
         log(f"Posiciones desde certificado de Fintual del {data.get('asof', '?')} ({len(out)} activos)")
     return out or None
@@ -627,27 +639,21 @@ def read_portfolio():
 
 
 def read_extra_portfolios():
-    """Carteras de terceros definidas en carteras.json (se comparan con la propia)."""
-    if _PRIV is not None:
-        raw = _PRIV.get("carteras", [])
-    elif not os.path.exists(EXTRA):
-        return []
-    else:
-        try:
-            with open(EXTRA, encoding="utf-8") as f:
-                raw = json.load(f).get("carteras", [])
-        except Exception as e:
-            log(f"carteras.json ilegible: {e}")
-            return []
-    out = []
+    """Carteras de otras personas: las de carteras.json (o el secreto) más las que llegan por
+    certificado de Fintual. Con el mismo nombre, manda el certificado."""
+    raw = _PRIV.get("carteras", []) if _PRIV is not None else _load_json(EXTRA, {}).get("carteras", [])
+    out = {}
     for c in raw:
-        hold = [{"sym": str(x["sym"]).strip().upper(), "shares": float(x["units"]),
-                 "avg": float(x.get("avg") or 0), "xl_price": None}
-                for x in c.get("posiciones", []) if x.get("sym") and x.get("units")]
+        hold = clean_positions(c.get("posiciones"))
         if hold:
-            out.append({"name": c.get("nombre", "Sin nombre"), "source": c.get("fuente", ""),
-                        "note": c.get("nota", ""), "holdings": hold})
-    return out
+            name = c.get("nombre", "Sin nombre")
+            out[name] = {"name": name, "source": c.get("fuente", ""), "note": c.get("nota", ""), "holdings": hold}
+    for c in (_FINTUAL or {}).get("carteras") or []:
+        hold, name = clean_positions(c.get("positions")), str(c.get("nombre") or "").strip()
+        if hold and name:
+            out[name] = {"name": name, "source": f"Fintual, certificado del {c.get('asof', '?')}", "note": "",
+                         "holdings": hold}
+    return list(out.values())
 
 
 # ---------------------------------------------------------------- análisis

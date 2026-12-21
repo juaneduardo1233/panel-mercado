@@ -13,12 +13,16 @@
  * y de inmediato cuando llega un certificado nuevo. Requiere un token de GitHub con permiso
  * "Actions: write" guardado en Propiedades del script como GITHUB_TOKEN (opcional).
  *
+ * Carteras de otras personas (opcional): en Propiedades del script agrega CARTERA_2 (CARTERA_3, …) con
+ * el valor  Nombre | correo@donde-recibe-fintual  . Los certificados que lleguen reenviados desde ese
+ * correo actualizan esa cartera y nunca la tuya.
+ *
  * Instalación: ver GUIA_FINTUAL.md (pegar este archivo, activar "Drive API", ejecutar configurar()
  * e implementar como aplicación web).
  */
 
 const ETIQUETA = 'panel-fintual';   // se pone a los correos ya procesados
-const BUSQUEDA = 'from:fintual has:attachment filename:pdf newer_than:30d -label:' + ETIQUETA;
+const FILTRO = 'has:attachment filename:pdf newer_than:30d -label:' + ETIQUETA;
 const AVISAR_POR_CORREO = true;     // te manda un resumen a ti mismo cada vez que actualiza
 const REPO = 'juaneduardo1233/panel-mercado';
 const WORKFLOW = 'panel.yml';
@@ -46,6 +50,55 @@ function verClave() {
   Logger.log(PropertiesService.getScriptProperties().getProperty('CLAVE') || 'Aún no existe: ejecuta configurar()');
 }
 
+/* ===================================================================== carteras de otras personas */
+
+/** Correos en minúsculas; en Gmail los puntos y lo que sigue a "+" no distinguen cuentas. */
+function correos(s) {
+  return (String(s || '').toLowerCase().match(/[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/g) || []).map(c => {
+    const [u, d] = c.split('@');
+    return d === 'gmail.com' ? u.split('+')[0].replace(/\./g, '') + '@' + d : c;
+  });
+}
+
+/** Lee CARTERA_2, CARTERA_3… de Propiedades del script: "Nombre | correo". */
+function otrasCarteras() {
+  const todas = PropertiesService.getScriptProperties().getProperties();
+  return Object.keys(todas).filter(k => /^CARTERA_\d+$/.test(k)).sort().map(k => {
+    const partes = todas[k].split('|').map(x => x.trim());
+    if (partes.length !== 2 || !partes[0] || correos(partes[1]).length !== 1)
+      throw new Error('la propiedad ' + k + ' debe tener la forma: Nombre | correo@ejemplo.com');
+    return { nombre: partes[0], correo: partes[1].toLowerCase(), prop: 'POSICIONES_' + k };
+  });
+}
+
+/** ¿De quién es este correo? Mira remitente y destinatarios; null = cartera propia. */
+function carteraDe(mensaje, otras) {
+  const c = correos([mensaje.getFrom(), mensaje.getTo(), mensaje.getCc()].join(' '));
+  return otras.find(o => c.indexOf(correos(o.correo)[0]) >= 0) || null;
+}
+
+/** Prueba manual: muestra las carteras configuradas y si ya tienen posiciones. */
+function verCarteras() {
+  const props = PropertiesService.getScriptProperties(), otras = otrasCarteras();
+  const n = p => { const d = JSON.parse(props.getProperty(p) || 'null'); return d ? d.positions.length + ' posiciones al ' + d.asof : 'sin certificado todavía'; };
+  Logger.log('Tu cartera: ' + n('POSICIONES'));
+  otras.forEach(o => Logger.log(o.nombre + ' (' + o.correo + '): ' + n(o.prop)));
+  if (!otras.length) Logger.log('No hay otras carteras: agrega CARTERA_2 en Propiedades del script.');
+}
+
+/** Lo que recibe GitHub: tus posiciones y, en `carteras`, las de las otras personas (sin su correo). */
+function respuesta() {
+  const props = PropertiesService.getScriptProperties();
+  const data = JSON.parse(props.getProperty('POSICIONES') || '{"error":"sin posiciones todavía"}');
+  let otras = [];
+  try { otras = otrasCarteras(); } catch (err) { Logger.log(err.message); }
+  data.carteras = otras.map(o => {
+    const d = JSON.parse(props.getProperty(o.prop) || 'null');
+    return d && { nombre: o.nombre, asof: d.asof, positions: d.positions };
+  }).filter(Boolean);
+  return JSON.stringify(data);
+}
+
 /* ===================================================================== servicio para GitHub */
 
 /** GitHub pide las posiciones con POST key=<clave>. Sin la clave correcta no entrega nada. */
@@ -53,7 +106,7 @@ function doPost(e) {
   const props = PropertiesService.getScriptProperties();
   const clave = props.getProperty('CLAVE');
   const ok = clave && e && e.parameter && e.parameter.key === clave;
-  const body = ok ? (props.getProperty('POSICIONES') || '{"error":"sin posiciones todavía"}') : '{"error":"no autorizado"}';
+  const body = ok ? respuesta() : '{"error":"no autorizado"}';
   return ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.JSON);
 }
 function doGet() {
@@ -64,16 +117,25 @@ function doGet() {
 
 function revisarCorreo() {
   const etiqueta = GmailApp.getUserLabelByName(ETIQUETA) || GmailApp.createLabel(ETIQUETA);
-  const hilos = GmailApp.search(BUSQUEDA, 0, 10);
+  let otras;
+  try { otras = otrasCarteras(); }
+  catch (err) {   // mal escrita: no se lee ningún correo, para no mezclar carteras
+    Logger.log('Carteras: ' + err.message);
+    despertarPanel(false);
+    throw err;
+  }
+  const deQuien = ['from:fintual'].concat(otras.map(o => '(from:' + o.correo + ' fintual)')).join(' ');
+  const hilos = GmailApp.search('{' + deQuien + '} ' + FILTRO, 0, 10);
   // del más antiguo al más nuevo, para que el último certificado sea el que queda
   const mensajes = [];
   let nuevas = false;
   hilos.forEach(h => h.getMessages().forEach(m => mensajes.push(m)));
   mensajes.sort((a, b) => a.getDate() - b.getDate());
   mensajes.forEach(m => {
+    const otra = carteraDe(m, otras), quien = otra ? ' de ' + otra.nombre : '';
     m.getAttachments().filter(a => /pdf/i.test(a.getContentType()) || /\.pdf$/i.test(a.getName())).forEach(pdf => {
-      try { nuevas = procesar(pdfATexto(pdf), m.getDate()) || nuevas; }
-      catch (err) { avisar('No pude leer un certificado de Fintual', 'Error: ' + err.message + '\nEl panel sigue con las posiciones anteriores.'); }
+      try { nuevas = procesar(pdfATexto(pdf), m.getDate(), otra) || nuevas; }
+      catch (err) { avisar('No pude leer un certificado de Fintual' + quien, 'Error: ' + err.message + '\nEl panel sigue con las posiciones anteriores.'); }
     });
   });
   hilos.forEach(h => h.addLabel(etiqueta));
@@ -87,18 +149,20 @@ function pdfATexto(blob) {
   finally { Drive.Files.remove(doc.id); }
 }
 
-function procesar(texto, fecha) {
+/** otra = cartera de otra persona (de otrasCarteras()); sin ella, la propia. */
+function procesar(texto, fecha, otra) {
+  const prop = otra ? otra.prop : 'POSICIONES', quien = otra ? ' · ' + otra.nombre : '';
   const asof = Utilities.formatDate(fecha, 'America/Santiago', 'yyyy-MM-dd');
   const props = PropertiesService.getScriptProperties();
-  const previo = JSON.parse(props.getProperty('POSICIONES') || '{"positions":[]}');
+  const previo = JSON.parse(props.getProperty(prop) || '{"positions":[]}');
 
   if (/CERTIFICADO DE TRANSACCIONES/i.test(texto)) {
     const ev = leerTransacciones(texto);
     const n = c => ev.filter(e => e.t === c).length;
     if (!n('buy')) throw new Error('el certificado de transacciones no tiene compras legibles');
     const pos = posicionesActuales(ev);
-    guardar({ asof, source: 'transacciones', positions: pos, cash: previo.cash });
-    avisar('Panel actualizado desde Fintual',
+    guardar({ asof, source: 'transacciones', positions: pos, cash: previo.cash }, prop);
+    avisar('Panel actualizado desde Fintual' + quien,
       `Leí ${n('buy')} compras, ${n('sell')} ventas, ${n('div')} dividendos y ${n('split')} splits.\n` +
       `Posiciones actuales: ${pos.length} · costo total US$ ${pos.reduce((a, p) => a + p.cost, 0).toFixed(2)}.\n` +
       (PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN') ? 'El panel se está actualizando ahora (tarda 2–3 minutos).' : 'El panel las usará en su próxima actualización.'));
@@ -115,13 +179,13 @@ function procesar(texto, fecha) {
       else nuevas.push(f.name);
     });
     if (nuevas.length) {
-      avisar('Fintual: falta el historial para actualizar el panel',
+      avisar('Fintual: falta el historial para actualizar el panel' + quien,
         'El certificado de inversión trae activos que el panel aún no conoce: ' + nuevas.join(', ') + '.\n' +
         'Para saber su símbolo y precio de compra, pide en Fintual el "Certificado de transacciones y eventos de capital en Acciones" (Enviar a mi mail). Llegará solo al panel.');
       return false;
     }
-    guardar({ asof, source: 'balance', positions: pos, cash: caja });
-    avisar('Panel actualizado desde Fintual',
+    guardar({ asof, source: 'balance', positions: pos, cash: caja }, prop);
+    avisar('Panel actualizado desde Fintual' + quien,
       `Actualicé las cantidades de ${pos.length} posiciones (precios promedio sin cambio).` +
       (caja != null ? `\nEfectivo pendiente de invertir: US$ ${caja.toFixed(2)}.` : '') +
       '\nPara recalcular los precios promedio con tus últimas compras, pide el certificado de transacciones.');
@@ -167,10 +231,10 @@ function probarDespertador() {
   Logger.log(code === null ? 'Falta GITHUB_TOKEN en Propiedades del script.' : code === 204 ? 'OK: GitHub está actualizando el panel.' : 'GitHub respondió ' + code);
 }
 
-function guardar(data) {
+function guardar(data, prop) {
   const json = JSON.stringify(data);
   if (json.length > 8500) throw new Error('demasiadas posiciones para guardar');
-  PropertiesService.getScriptProperties().setProperty('POSICIONES', json);
+  PropertiesService.getScriptProperties().setProperty(prop, json);
 }
 
 function avisar(asunto, texto) {

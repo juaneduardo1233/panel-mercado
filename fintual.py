@@ -11,6 +11,8 @@ La misma lógica está en gmail_fintual.gs (Apps Script) para la actualización 
 
 Uso en el Mac (prueba / importación manual):
     .venv/bin/python fintual.py certificados/fintual_transacciones.pdf [certificados/fintual_balance.pdf]
+    ... fintual.py <certificado> --guardar                     tu cartera en el panel del Mac
+    ... fintual.py <certificado> --guardar --cartera "Nombre"  la de otra persona (en carteras.json)
 """
 import re
 import sys
@@ -120,7 +122,34 @@ def main():
         import json
         import os
         from datetime import date
+        who = None
+        if "--cartera" in sys.argv:
+            i = sys.argv.index("--cartera")
+            if i + 1 >= len(sys.argv):
+                sys.exit('Falta el nombre: --cartera "Nombre"')
+            who = sys.argv[i + 1]
+            del sys.argv[i:i + 2]
         cur = current(parse_transactions(pdf_text(sys.argv[1])))
+        if not cur:
+            sys.exit("No encontré compras en ese PDF: usa el certificado de transacciones. No se guardó nada.")
+        if who:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "carteras.json")
+            data = {"carteras": []}
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            lst = data.setdefault("carteras", [])
+            new = {"nombre": who, "fuente": f"Fintual, importado el {date.today().isoformat()}", "nota": "",
+                   "posiciones": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur]}
+            at = next((k for k, c in enumerate(lst) if c.get("nombre") == who), None)
+            if at is None:
+                lst.append(new)
+            else:
+                lst[at] = new
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            print(f"Guardada la cartera '{who}' ({len(cur)} posiciones) en carteras.json.")
+            return
         out = {"asof": date.today().isoformat(),
                "positions": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur]}
         dest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posiciones_fintual.json")
