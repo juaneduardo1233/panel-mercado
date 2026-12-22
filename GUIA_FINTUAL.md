@@ -11,7 +11,7 @@ Fintual ──correo con PDF──▶ Gmail ──▶ Script de Google (tu cuent
 ```
 
 **Qué sale de tu cuenta de Google:** solo símbolo, nombre de la empresa, número de acciones, precio
-promedio, y tus compras, ventas y dividendos (fecha, cantidad y monto). Tu nombre, RUT y el resto del PDF no salen de Google. GitHub no tiene acceso a tu correo.
+promedio, tus compras, ventas y dividendos (fecha, cantidad y monto) y los dólares que compraste o vendiste. Tu nombre, RUT y el resto del PDF no salen de Google. GitHub no tiene acceso a tu correo.
 
 ## Qué certificado pedir en Fintual
 Fintual › Perfil › Certificados:
@@ -75,6 +75,21 @@ el script antes de que existiera esta función:
 3. En Fintual pide el **certificado de transacciones** (Enviar a mi mail). El de inversión no trae compras ni ventas.
 
 Los movimientos nuevos aparecen cada vez que llega un certificado de transacciones.
+
+### Tu total: acciones + efectivo en dólares
+
+Para ver **Ganancia total** (con el efectivo sin invertir y el efecto del dólar), pide el mismo día tres certificados:
+
+1. **Transacciones y eventos de capital en Acciones**: compras, ventas y dividendos.
+2. **Transacciones en moneda extranjera**: los dólares que compraste y vendiste, con los pesos reales.
+3. **Inversión en Acciones** (en dólares o en pesos): las cantidades de hoy y el efectivo sin invertir.
+
+Si después llega solo el de transacciones, el total se oculta hasta el próximo certificado de inversión, para no
+mostrar un saldo viejo. Sin el de moneda extranjera, los pesos se estiman con el dólar de mercado.
+
+Con los tres también verás la comparación con el S&P 500 (la misma plata en las mismas fechas) y las comisiones e
+impuestos. Las comisiones se estiman con las tarifas de Fintual; si cambian, se ajustan en `FEE_FX`, `FEE_FREE` y
+`FEE_ORDER` de `panel_mercado.py`.
 
 ## Agregar la cartera de otra persona (por ejemplo, un familiar)
 

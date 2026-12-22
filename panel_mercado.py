@@ -163,7 +163,8 @@ def yahoo_chart(sym, rng="2y", interval="1d"):
                 ts = res.get("timestamp") or []
                 qd = res["indicators"]["quote"][0]
                 return {"meta": res["meta"], "t": ts, "c": qd.get("close") or [],
-                        "h": qd.get("high") or [], "l": qd.get("low") or [], "v": qd.get("volume") or []}
+                        "h": qd.get("high") or [], "l": qd.get("low") or [], "v": qd.get("volume") or [],
+                        "adj": ((res["indicators"].get("adjclose") or [{}])[0]).get("adjclose") or []}
         except Exception:
             pass
         time.sleep(1 + attempt)
@@ -632,17 +633,19 @@ def build_sales(events):
             "rows": rows}
 
 
+def rate_on(fx, day):
+    """Dólar de mercado en pesos de ese día (o del último día hábil anterior)."""
+    return float(fx.iloc[max(fx.index.searchsorted(pd.Timestamp(day), side="right") - 1, 0)])
+
+
 def build_money(events, pf, fx, fx_now):
     """Cuánto y cuándo se invirtió, en dólares y en pesos al dólar de mercado de cada día (el certificado no trae
     pesos), y cuánto del resultado en pesos de lo que aún se tiene viene de las acciones y cuánto del dólar."""
-    def rate(day):
-        k = fx.index.searchsorted(pd.Timestamp(day), side="right") - 1
-        return float(fx.iloc[max(k, 0)])
     order = {"split": 0, "buy": 1, "sell": 2, "div": 3}
     tot = {k: [0.0, 0.0] for k in ("buy", "sell", "div")}
     months, held, buys = {}, {}, []   # held: símbolo → [unidades, costo US$, costo en pesos]
     for e in sorted(events, key=lambda e: (e["date"], order[e["t"]])):
-        h, r = held.setdefault(e["sym"].replace(".", "-"), [0.0, 0.0, 0.0]), rate(e["date"])
+        h, r = held.setdefault(e["sym"].replace(".", "-"), [0.0, 0.0, 0.0]), rate_on(fx, e["date"])
         if e["t"] == "split":
             h[0] *= e["ratio"]
             continue
@@ -668,10 +671,92 @@ def build_money(events, pf, fx, fx_now):
             **{k: [round(a, 2), round(b)] for k, (a, b) in tot.items()},
             "net": [round(tot["buy"][0] - tot["sell"][0] - tot["div"][0], 2),
                     round(tot["buy"][1] - tot["sell"][1] - tot["div"][1])],
+            "heldCost": round(sum(h[1] for h in held.values() if h[0] > 1e-6), 2),
             "costClp": round(cost_clp), "mvClp": round(mv * fx_now), "plClp": round(pl),
             "plClpPct": clean(pl / cost_clp, 5) if cost_clp else None,
             "byStocks": round((mv - cost) * fx_now), "byFx": round(cost * fx_now - cost_clp),
             "months": [[k, n, round(a, 2), round(b)] for k, (n, a, b) in sorted(months.items())], "buys": buys[::-1]}
+
+
+def read_dollars(raw):
+    """Compras, ventas y retiros de dólares del certificado de moneda extranjera; None si no hay."""
+    try:
+        ev = [[str(d), str(k), float(u), float(c)] for d, k, u, c in raw["ev"]
+              if re.match(r"^\d{4}-\d{2}-\d{2}$", str(d)) and k in ("b", "s", "r") and float(u) > 0]
+    except (KeyError, TypeError, ValueError):
+        return None
+    return ev if any(e[1] == "b" for e in ev) else None
+
+
+# Tarifas publicadas por Fintual (fintual.cl/acciones y su centro de ayuda, dic-2026)
+FEE_FX, FEE_FREE, FEE_ORDER = 4, 10, 0.001   # $ por dólar cambiado · órdenes gratis al mes · comisión de las demás
+
+
+def build_costs(events, dollars):
+    """Costos ya incluidos en el resultado: cambio de moneda y órdenes (estimados con la tarifa) e impuesto a dividendos."""
+    months = {}
+    for e in sorted(events, key=lambda e: e["date"]):
+        if e["t"] in ("buy", "sell"):
+            months.setdefault(e["date"][:7], []).append(e["usd"])
+    div = [e for e in events if e["t"] == "div"]
+    tax = sum(e.get("tax", 0) for e in div)
+    swapped = sum(e[2] for e in dollars if e[1] in ("b", "s"))
+    return {"swapped": round(swapped, 2), "fx": round(swapped * FEE_FX),
+            "orders": round(sum(sum(v[FEE_FREE:]) for v in months.values()) * FEE_ORDER, 2),
+            "paid": sum(len(v[FEE_FREE:]) for v in months.values()),
+            "tax": round(tax, 2) if tax else None, "gross": round(sum(e["net"] for e in div) + tax, 2)}
+
+
+def sp500():
+    """VOO: (cierre, cierre ajustado por dividendos) por día, para simular los aportes en el S&P 500."""
+    d = yahoo_chart("VOO", "5y", "1d")
+    if not d or not d["t"] or not d["adj"]:
+        raise RuntimeError("sin datos de VOO")
+    df = pd.DataFrame({"c": d["c"], "a": d["adj"]}, index=pd.to_datetime(d["t"], unit="s").normalize(), dtype="float64").dropna()
+    return df[~df.index.duplicated(keep="last")]
+
+
+def build_bench(dollars, voo, net, fx):
+    """Qué valdría hoy la misma plata si cada dólar hubiera ido al S&P 500 el día en que se compró (dividendos
+    reinvertidos con 15% de impuesto). net = [US$, pesos] que siguen puestos."""
+    val = 0.0
+    for d, k, u, _ in dollars:
+        p = voo.iloc[min(voo.index.searchsorted(pd.Timestamp(d)), len(voo) - 1)]
+        grow = 0.85 * voo["a"].iloc[-1] / p["a"] + 0.15 * voo["c"].iloc[-1] / p["c"]
+        val += (u if k == "b" else -u) * float(grow)
+    return {"val": [round(val, 2), round(val * fx)], "gain": [round(val - net[0], 2), round(val * fx - net[1])],
+            "pct": [clean(val / net[0] - 1, 5), clean(val * fx / net[1] - 1, 5)]}
+
+
+def build_total(M, pf, cash, dollars, fx_at):
+    """Resultado completo: posiciones + efectivo en dólares frente a lo que sigue puesto del bolsillo.
+    Con el certificado de moneda extranjera lo puesto es exacto (pesos aportados − recibidos). Sin él se estima:
+    compras − ventas − dividendos + efectivo, con el dólar promedio del último mes con compras."""
+    fx, (_, _, usd, clp_) = M["fx"], M["months"][-1]
+    # compras posteriores al certificado de transacciones que el de inversión ya refleja en las cantidades
+    later = pf["totals"]["cost"] - M["heldCost"]
+    net = M["net"][0] + later + cash
+    net_clp = M["net"][1] + (later + cash) * clp_ / usd
+    dol = None
+    if dollars:
+        s = {k: [sum(e[2] for e in dollars if e[1] == k), sum(e[3] or e[2] * fx_at(e[0]) for e in dollars if e[1] == k)]
+             for k in ("b", "s", "r")}
+        real = s["b"][0] - s["s"][0] - s["r"][0]
+        # la diferencia normal son dividendos recientes; si es grande, falta un certificado de dólares más nuevo
+        if real > 0 and abs(net - real) <= max(15, 0.02 * real):
+            net, net_clp = real, s["b"][1] - s["s"][1] - s["r"][1]
+            dol = {"asof": max(e[0] for e in dollars), "n": sum(e[1] == "b" for e in dollars),
+                   "in": [round(s["b"][0], 2), round(s["b"][1])],
+                   "out": [round(s["s"][0] + s["r"][0], 2), round(s["s"][1] + s["r"][1])],
+                   "fxAvg": round(s["b"][1] / s["b"][0], 1),
+                   "ev": [[d, k, u, round(c or u * fx_at(d))] for d, k, u, c in sorted(dollars, reverse=True)]}
+        else:
+            log("Dólares: el certificado de moneda extranjera no cuadra con el saldo (¿falta uno más nuevo?); se estima")
+    val = pf["totals"]["mv"] + cash
+    return {"cash": round(cash, 2), "val": [round(val, 2), round(val * fx)], "net": [round(net, 2), round(net_clp)], "dol": dol,
+            "gain": [round(val - net, 2), round(val * fx - net_clp)],
+            "pct": [clean((val - net) / net, 5), clean((val * fx - net_clp) / net_clp, 5)] if net > 0 and net_clp > 0 else [None, None],
+            "byInv": round((val - net) * fx), "byFx": round(net * fx - net_clp)}
 
 
 def usdclp():
@@ -737,12 +822,12 @@ def read_extra_portfolios():
         if hold:
             name = c.get("nombre", "Sin nombre")
             out[name] = {"name": name, "source": c.get("fuente", ""), "note": c.get("nota", ""), "holdings": hold,
-                         "events": read_events(c.get("mov"))}
+                         "raw": c}
     for c in (_FINTUAL or {}).get("carteras") or []:
         hold, name = clean_positions(c.get("positions")), str(c.get("nombre") or "").strip()
         if hold and name:
             out[name] = {"name": name, "source": f"Fintual, certificado del {c.get('asof', '?')}", "note": "",
-                         "holdings": hold, "events": read_events(c.get("mov"))}
+                         "holdings": hold, "raw": c}
     return list(out.values())
 
 
@@ -896,7 +981,7 @@ def build(cfg):
 
     # ---- portafolio
     portfolio = build_portfolio(holdings, df, quotes, rets, prof)
-    history = [(portfolio, read_events((_FINTUAL or {}).get("mov")))]
+    history = [(portfolio, _FINTUAL or {})]
     others = []
     for e in extras:
         try:
@@ -905,18 +990,28 @@ def build(cfg):
         except Exception as ex:
             log(f"cartera '{e['name']}' no disponible: {ex}")
         else:
-            history.append((others[-1], e["events"]))
+            history.append((others[-1], e["raw"]))
     # compras y ventas del certificado de transacciones: ganancia realizada y resultado en pesos
-    history = [(pf, ev) for pf, ev in history if ev]
+    history = [(pf, raw, ev) for pf, raw in history if (ev := read_events(raw.get("mov")))]
     try:
         fx = usdclp() if history else None
     except Exception as ex:
         fx = None
         log(f"dólar en pesos no disponible: {ex}")
-    for pf, ev in history:
+    voo = None
+    for pf, raw, ev in history:
         try:
             pf["sales"] = build_sales(ev)
             pf["money"] = build_money(ev, pf, *fx) if fx else None
+            # total con el efectivo: solo si el saldo está al día (el último certificado fue el de inversión)
+            if pf["money"] and raw.get("cash") is not None and raw.get("source") == "balance":
+                pf["money"]["total"] = build_total(pf["money"], pf, float(raw["cash"]), read_dollars(raw.get("dolares")),
+                                                   lambda d: rate_on(fx[0], d))
+                t, dl = pf["money"]["total"], read_dollars(raw.get("dolares"))
+                if t["dol"]:
+                    t["costs"] = build_costs(ev, dl)
+                    voo = sp500() if voo is None else voo
+                    t["bench"] = build_bench(dl, voo, t["net"], pf["money"]["fx"])
         except Exception as ex:
             log(f"historial de compras y ventas no disponible: {type(ex).__name__}")
     for m in MODELS:

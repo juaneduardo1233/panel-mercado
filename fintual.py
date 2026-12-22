@@ -3,7 +3,8 @@ Lector de certificados de Fintual Acciones.
 
 - Certificado de transacciones y eventos de capital: compras, ventas, dividendos y splits
   → reconstruye las posiciones actuales y el precio promedio de compra (costo promedio).
-- Certificado de inversión (balance): número de acciones por activo → sirve para verificar.
+- Certificado de inversión (balance, en dólares o pesos): número de acciones por activo y efectivo sin invertir.
+- Certificado de transacciones en moneda extranjera: dólares comprados y vendidos, con los pesos reales.
 
 Trabaja sobre el TEXTO del PDF con espacios normalizados, así tolera que una celda venga
 partida en varias líneas (como las fechas "2025-\\n07-07" o "US $\\n220,00").
@@ -11,7 +12,7 @@ La misma lógica está en gmail_fintual.gs (Apps Script) para la actualización 
 
 Uso en el Mac (prueba / importación manual):
     .venv/bin/python fintual.py certificados/fintual_transacciones.pdf [certificados/fintual_balance.pdf]
-    ... fintual.py <certificado> --guardar                     tu cartera en el panel del Mac
+    ... fintual.py <certificado> [inversión] [dólares] --guardar   tu cartera, efectivo y dólares en el panel del Mac
     ... fintual.py <certificado> --guardar --cartera "Nombre"  la de otra persona (en carteras.json)
 """
 import re
@@ -59,7 +60,7 @@ def parse_transactions(text):
     for m in div.finditer(sec.get("Dividendos recibidos", "")):
         y, mo, d, nm, sym, cat, gross, tax, net = m.groups()
         ev.append({"t": "div", "date": f"{y}-{mo}-{d}", "name": nm.strip(), "sym": sym,
-                   "gross": num(gross), "net": num(net)})
+                   "gross": num(gross), "net": num(net), "tax": num(tax)})
     spl = re.compile(DATE + r" (.+?) " + SYM + " " + CAT + " (" + NUM + ") (" + NUM + ") (" + NUM + ")")
     for m in spl.finditer(sec.get("Splits", "")):
         y, mo, d, nm, sym, cat, a, b, ratio = m.groups()
@@ -129,10 +130,11 @@ CODES = {"buy": "b", "sell": "s", "div": "d", "split": "x"}
 
 def pack(events):
     """Movimientos en formato compacto (el mismo que guarda gmail_fintual.gs):
-    ev = [fecha, tipo, símbolo, US$, unidades]; en los splits el último valor es la razón."""
+    ev = [fecha, tipo, símbolo, US$, unidades]; en los splits el último valor es la razón y en los
+    dividendos, el impuesto retenido (US$ es el neto)."""
     ev = sorted(events, key=lambda e: e["date"])
     return {"asof": ev[-1]["date"] if ev else "", "names": {e["sym"]: e["name"] for e in ev},
-            "ev": [[e["date"], CODES[e["t"]], e["sym"], e.get("usd", e.get("net", 0)), e.get("qty", e.get("ratio", 0))]
+            "ev": [[e["date"], CODES[e["t"]], e["sym"], e.get("usd", e.get("net", 0)), e.get("qty", e.get("ratio", e.get("tax", 0)))]
                    for e in ev]}
 
 
@@ -143,19 +145,40 @@ def unpack(raw):
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", d) or not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", sym):
             raise ValueError("movimiento no válido")
         e = {"t": kinds[c], "date": d, "sym": sym, "name": str(raw["names"].get(sym, sym))}
-        e.update({"split": {"ratio": float(qty)}, "div": {"net": float(usd)}}.get(e["t"], {"usd": float(usd), "qty": float(qty)}))
+        e.update({"split": {"ratio": float(qty)}, "div": {"net": float(usd), "tax": float(qty)}}.get(e["t"], {"usd": float(usd), "qty": float(qty)}))
         out.append(e)
     return out
 
 
 def parse_balance(text):
-    """Certificado de inversión: [(nombre, unidades, balance USD)] + caja pendiente de invertir."""
+    """Certificado de inversión: [(nombre, unidades, balance USD)] + caja pendiente de invertir en USD.
+    Si viene expresado en pesos, se convierte con el dólar observado que indica el mismo certificado."""
     t = normalize(text)
-    body = t.split("Balance (USD)", 1)[-1].split("Total", 1)[0]
-    rows = [(m.group(1).strip(), float(m.group(2)), num(m.group(3)))
-            for m in re.finditer(r"(.+?) (\d+\.\d+) " + USD, body)]
-    cash = re.search(r"mantenía " + USD + r" en su cuenta", t)
-    return rows, (num(cash.group(1)) if cash else None)
+    if "Balance (CLP)" in t:
+        rate = re.search(r"equivalente a CLP \$\s*(" + NUM + ")", t)
+        if not rate:
+            return [], None
+        body, money, k = t.split("Balance (CLP)", 1)[1], r"\$\s*(\d[\d.]*)", num(rate.group(1))
+    else:
+        body, money, k = t.split("Balance (USD)", 1)[-1], USD, 1
+    rows = [(m.group(1).strip(), float(m.group(2)), num(m.group(3)) / k)
+            for m in re.finditer(r"(.+?) (\d+\.\d+) " + money, body.split("Total", 1)[0])]
+    cash = re.search(r"mantenía " + money + r" en su cuenta", t)
+    return rows, (round(num(cash.group(1)) / k, 2) if cash else None)
+
+
+def is_dollars(text):
+    return "TRANSACCIONES EN MONEDA EXTRANJERA" in normalize(text).upper()
+
+
+def parse_dollars(text):
+    """Certificado de transacciones en moneda extranjera: {"asof", "ev": [[fecha, tipo, US$, pesos]]}.
+    Tipo b = compra de dólares, s = venta, r = retiro en dólares (sin pesos)."""
+    t = normalize(text)
+    rx = re.compile(DATE + r" (Compra|Venta|Retiro)\b[^$]{0,20}?(?:(?<!US )(?<!US)\$\s*(\d[\d.]*) )?" + USD)
+    ev = [[f"{m[1]}-{m[2]}-{m[3]}", {"Compra": "b", "Venta": "s", "Retiro": "r"}[m[4]], num(m[6]), int(num(m[5])) if m[5] else 0]
+          for m in rx.finditer(t)]
+    return {"asof": max((e[0] for e in ev), default=""), "ev": ev}
 
 
 def pdf_text(path):
@@ -200,6 +223,19 @@ def main():
             return
         out = {"asof": date.today().isoformat(),
                "positions": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "mov": mov}
+        for extra in sys.argv[2:]:  # certificados del mismo día: el de dólares o el de inversión (efectivo sin invertir)
+            tx = pdf_text(extra)
+            if is_dollars(tx):
+                out["dolares"] = parse_dollars(tx)
+                continue
+            rows, cash = parse_balance(tx)
+            units = {n.lower(): u for n, u, _ in rows}
+            names = {p["name"].lower(): p["sym"] for p in cur}
+            if not rows or set(units) - set(names):
+                sys.exit("El certificado de inversión no se entiende o trae activos nuevos: pide uno de transacciones más reciente.")
+            avg = {p["sym"]: p["avg"] for p in cur}
+            out.update(source="balance", cash=cash,
+                       positions=[{"sym": names[n], "units": u, "avg": avg[names[n]]} for n, u in units.items()])
         dest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posiciones_fintual.json")
         with open(dest, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False)

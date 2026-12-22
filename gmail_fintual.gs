@@ -6,7 +6,7 @@
  * El panel en GitHub las pide a este script con una clave secreta en cada actualización.
  *
  * Lo que sale de tu cuenta de Google: solo símbolo, nombre de la empresa, número de acciones, precio
- * promedio, y tus compras, ventas y dividendos (fecha, cantidad y monto). Tu nombre, RUT y el resto del PDF nunca salen de Google.
+ * promedio, tus compras, ventas y dividendos (fecha, cantidad y monto) y los dólares que compraste o vendiste. Tu nombre, RUT y el resto del PDF nunca salen de Google.
  *
  * Además hace de "despertador" del panel: le pide a GitHub que se actualice cada 15 minutos en
  * horario de mercado y cada 2 horas fuera de él (las tareas programadas de GitHub no son confiables),
@@ -90,12 +90,15 @@ function verCarteras() {
 function respuesta() {
   const props = PropertiesService.getScriptProperties();
   const data = JSON.parse(props.getProperty('POSICIONES') || '{"error":"sin posiciones todavía"}');
+  const dolares = p => JSON.parse(props.getProperty(p + '_DOLARES') || 'null');
   data.mov = leerMovimientos('POSICIONES');
+  data.dolares = dolares('POSICIONES');
   let otras = [];
   try { otras = otrasCarteras(); } catch (err) { Logger.log(err.message); }
   data.carteras = otras.map(o => {
     const d = JSON.parse(props.getProperty(o.prop) || 'null');
-    return d && { nombre: o.nombre, asof: d.asof, positions: d.positions, mov: leerMovimientos(o.prop) };
+    return d && { nombre: o.nombre, asof: d.asof, source: d.source, cash: d.cash, positions: d.positions,
+      mov: leerMovimientos(o.prop), dolares: dolares(o.prop) };
   }).filter(Boolean);
   return JSON.stringify(data);
 }
@@ -157,12 +160,20 @@ function procesar(texto, fecha, otra) {
   const props = PropertiesService.getScriptProperties();
   const previo = JSON.parse(props.getProperty(prop) || '{"positions":[]}');
 
-  if (/CERTIFICADO DE TRANSACCIONES/i.test(texto)) {
+  if (esDolares(texto)) {
+    const d = leerDolares(texto), n = c => d.ev.filter(e => e[1] === c).length;
+    if (!n('b')) throw new Error('el certificado de moneda extranjera no tiene compras legibles');
+    guardar(d, prop + '_DOLARES');
+    avisar('Dólares actualizados desde Fintual' + quien, `Leí ${n('b')} compras, ${n('s')} ventas y ${n('r')} retiros de dólares.`);
+    return true;
+  } else if (/CERTIFICADO DE TRANSACCIONES/i.test(texto)) {
     const ev = leerTransacciones(texto);
     const n = c => ev.filter(e => e.t === c).length;
     if (!n('buy')) throw new Error('el certificado de transacciones no tiene compras legibles');
     const pos = posicionesActuales(ev);
-    guardar({ asof, source: 'transacciones', positions: pos, cash: previo.cash }, prop);
+    // el efectivo sigue al día solo si el certificado de inversión llegó el mismo día
+    const alDia = previo.source === 'balance' && previo.asof === asof;
+    guardar({ asof, source: alDia ? 'balance' : 'transacciones', positions: pos, cash: previo.cash }, prop);
     guardarMovimientos(movimientos(ev), prop);
     avisar('Panel actualizado desde Fintual' + quien,
       `Leí ${n('buy')} compras, ${n('sell')} ventas, ${n('div')} dividendos y ${n('split')} splits.\n` +
@@ -273,7 +284,7 @@ function leerTransacciones(texto) {
   [['buy', 'Compra de activos'], ['sell', 'Venta de activos']].forEach(([t, s]) =>
     todos(trade, sec[s] || '', m => ev.push({ t, date: `${m[1]}-${m[2]}-${m[3]}`, name: m[4].trim(), sym: m[5], usd: num(m[8]), qty: num(m[9]) })));
   todos(DATE + ' (.+?) ' + SYM + ' ' + CAT + ' ' + USD + ' ' + USD + ' ' + USD, sec['Dividendos recibidos'] || '',
-    m => ev.push({ t: 'div', date: `${m[1]}-${m[2]}-${m[3]}`, name: m[4].trim(), sym: m[5], net: num(m[9]) }));
+    m => ev.push({ t: 'div', date: `${m[1]}-${m[2]}-${m[3]}`, name: m[4].trim(), sym: m[5], net: num(m[9]), tax: num(m[8]) }));
   todos(DATE + ' (.+?) ' + SYM + ' ' + CAT + ' (' + NUM + ') (' + NUM + ') (' + NUM + ')', sec['Splits'] || '',
     m => ev.push({ t: 'split', date: `${m[1]}-${m[2]}-${m[3]}`, name: m[4].trim(), sym: m[5], ratio: num(m[9]) }));
   return ev;
@@ -299,7 +310,7 @@ function movimientos(ev) {
   ev = ev.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   ev.forEach(e => { names[e.sym] = e.name; });
   const v = (...x) => { const y = x.find(z => z !== undefined); return y === undefined ? 0 : y; };
-  return { asof: ev.length ? ev[ev.length - 1].date : '', names, ev: ev.map(e => [e.date, tipo[e.t], e.sym, v(e.usd, e.net), v(e.qty, e.ratio)]) };
+  return { asof: ev.length ? ev[ev.length - 1].date : '', names, ev: ev.map(e => [e.date, tipo[e.t], e.sym, v(e.usd, e.net), v(e.qty, e.ratio, e.tax)]) };
 }
 
 /** Guarda los movimientos en trozos: Google admite hasta 9 KB por propiedad. */
@@ -319,13 +330,28 @@ function leerMovimientos(prop) {
   try { return n ? JSON.parse(json) : null; } catch (err) { return null; }
 }
 
+/** Certificado de inversión, en dólares o en pesos (se convierte con el dólar observado que trae el certificado). */
 function leerBalance(texto) {
-  const t = normalizar(texto);
-  const cuerpo = t.split('Balance (USD)').slice(-1)[0].split('Total')[0];
-  const filas = [];
-  todos('(.+?) (\\d+\\.\\d+) ' + USD, cuerpo, m => filas.push({ name: m[1].trim(), units: parseFloat(m[2]), usd: num(m[3]) }));
-  const c = t.match(new RegExp('mantenía ' + USD + ' en su cuenta'));
-  return { filas, caja: c ? num(c[1]) : null };
+  const t = normalizar(texto), filas = [];
+  let monto = USD, k = 1, cuerpo;
+  if (t.indexOf('Balance (CLP)') >= 0) {
+    const tc = t.match(new RegExp('equivalente a CLP \\$\\s*(' + NUM + ')'));
+    if (!tc) return { filas, caja: null };
+    monto = '\\$\\s*(\\d[\\d.]*)'; k = num(tc[1]); cuerpo = t.split('Balance (CLP)')[1];
+  } else cuerpo = t.split('Balance (USD)').slice(-1)[0];
+  todos('(.+?) (\\d+\\.\\d+) ' + monto, cuerpo.split('Total')[0], m => filas.push({ name: m[1].trim(), units: parseFloat(m[2]), usd: num(m[3]) / k }));
+  const c = t.match(new RegExp('mantenía ' + monto + ' en su cuenta'));
+  return { filas, caja: c ? +(num(c[1]) / k).toFixed(2) : null };
+}
+
+const esDolares = texto => /TRANSACCIONES EN MONEDA EXTRANJERA/i.test(normalizar(texto));
+
+/** Certificado de transacciones en moneda extranjera: [fecha, tipo, US$, pesos]; b = compra, s = venta, r = retiro en dólares. */
+function leerDolares(texto) {
+  const ev = [], tipo = { Compra: 'b', Venta: 's', Retiro: 'r' };
+  todos(DATE + ' (Compra|Venta|Retiro)\\b[^$]{0,20}?(?:(?<!US )(?<!US)\\$\\s*(\\d[\\d.]*) )?' + USD, normalizar(texto),
+    m => ev.push([`${m[1]}-${m[2]}-${m[3]}`, tipo[m[4]], num(m[6]), m[5] ? num(m[5]) : 0]));
+  return { asof: ev.reduce((a, e) => e[0] > a ? e[0] : a, ''), ev };
 }
 
 /** Prueba manual: procesa el último certificado de Fintual aunque ya esté etiquetado. */
@@ -335,7 +361,8 @@ function probarUltimoCertificado() {
   const m = h.getMessages().slice(-1)[0];
   const pdf = m.getAttachments().find(a => /pdf/i.test(a.getContentType()) || /\.pdf$/i.test(a.getName()));
   const texto = pdfATexto(pdf);
-  if (/CERTIFICADO DE TRANSACCIONES/i.test(texto)) {
+  if (esDolares(texto)) Logger.log('Dólares: ' + JSON.stringify(leerDolares(texto).ev));
+  else if (/CERTIFICADO DE TRANSACCIONES/i.test(texto)) {
     const ev = leerTransacciones(texto);
     Logger.log('Transacciones: ' + JSON.stringify({ compras: ev.filter(e => e.t === 'buy').length, ventas: ev.filter(e => e.t === 'sell').length, dividendos: ev.filter(e => e.t === 'div').length, splits: ev.filter(e => e.t === 'split').length }));
     posicionesActuales(ev).forEach(p => Logger.log(`${p.sym}  ${p.units}  prom ${p.avg}`));

@@ -424,8 +424,15 @@ const TIPS = {
   'r52': 'Dónde está el precio entre el mínimo (izquierda) y el máximo (derecha) de las últimas 52 semanas.',
   'mv': 'Valor actual de las posiciones del Excel con precios en vivo, frente a lo que costaron.',
   'pl': 'Ganancia o pérdida de las posiciones que aún tienes (valor − costo). No incluye lo que ya vendiste.',
+  'total': 'Todo lo que tienes en Fintual (posiciones + dólares sin invertir) menos lo que sigue puesto de tu bolsillo. Incluye lo que aún tienes, lo ganado al vender, los dividendos y el efecto del dólar.',
+  'netIn': 'Lo que pagaste por comprar dólares menos lo que recibiste al venderlos o retirarlos, según Fintual. Sin ese certificado se estima: compras − ventas − dividendos + dólares sin invertir.',
+  'fees': 'Costos que ya están descontados de tu ganancia. Se estiman con las tarifas publicadas por Fintual: $4 por dólar cambiado, y 0,1% de las órdenes que pasan de 10 al mes. Los fondos cobran además un pequeño costo anual que ya viene en su precio.',
+  'divTax': 'Impuesto que EE.UU. retiene de tus dividendos antes de pagártelos. Es el monto real de tu certificado.',
+  'benchSp': 'Qué tendrías si cada dólar que compraste hubiera ido al fondo del S&P 500 (VOO) ese mismo día, y los que vendiste hubieran salido de ahí. Incluye dividendos con 15% de impuesto. Es una simulación.',
+  'dolBuys': 'Cada compra y venta de dólares del certificado de moneda extranjera de Fintual, con los pesos reales y el tipo de cambio que te aplicaron.',
+  'totFx': 'Por tus inversiones: la ganancia en dólares al dólar de hoy. Por el dólar: cuánto cambió en pesos la plata que pusiste solo porque el dólar subió o bajó.',
   'plClp': 'Lo que valen hoy en pesos tus posiciones menos lo que te costaron en pesos, usando el dólar de mercado del día de cada compra. Es una estimación: el dólar que te cobraron puede ser algo distinto. No incluye lo ya vendido ni dividendos.',
-  'invested': 'Compras menos lo que recibiste por ventas y dividendos: aproxima lo que ha salido de tu bolsillo, suponiendo que reinvertiste lo recibido. No incluye efectivo sin invertir.',
+  'invested': 'Compras de acciones y fondos menos lo que recibiste por ventas y dividendos. No incluye los dólares sin invertir. Los pesos se estiman con el dólar de mercado de cada día.',
   'fxEffect': 'Por las acciones: ganancia en dólares al dólar de hoy. Por el dólar: cuánto cambió en pesos lo que pagaste, solo porque el dólar subió o bajó desde tus compras.',
   'buyMonths': 'Dólares comprados en acciones y fondos cada mes, y el dólar promedio de esas compras.',
   'realized': 'Lo que ganaste o perdiste al vender: monto recibido − costo promedio de compra de lo vendido. Sale del certificado de transacciones de Fintual; no incluye dividendos.',
@@ -471,7 +478,7 @@ const TIPS = {
 const NAMES = { regime: 'Régimen de riesgo', HY: 'Spread High Yield', perf: 'Rendimiento comparado', intra: 'Intradía S&P 500', rates: 'Rendimientos del Tesoro',
   curve: 'Curva de rendimientos', slope: 'Pendiente 10Y − 3M', real: 'Tasas reales', credit: 'Crédito', vix: 'VIX y VIX 3M', corr: 'Correlación móvil',
   energy: 'Energía vs tecnología', matrix: 'Correlaciones', sector: 'Rotación sectorial', monitor: 'Monitor', mv: 'Valor de mercado', pl: 'Resultado total',
-  today: 'Resultado hoy', beta: 'Beta', vol: 'Volatilidad', plClp: 'Resultado en pesos', invested: 'Cuánto has invertido', fxEffect: 'Resultado en pesos', buyMonths: 'Compras por mes', realized: 'Ganancia por ventas', plAll: 'Resultado con ventas', var: 'VaR 95%', dd: 'Máxima caída', port: 'Cartera vs S&P 500', insights: 'Observaciones',
+  today: 'Resultado hoy', beta: 'Beta', vol: 'Volatilidad', total: 'Ganancia total', benchSp: 'Comparado con el S&P 500', fees: 'Comisiones e impuestos', divTax: 'Impuesto de EE.UU.', plClp: 'Resultado en pesos', invested: 'Cuánto has invertido', fxEffect: 'Resultado en pesos', buyMonths: 'Compras por mes', realized: 'Ganancia por ventas', plAll: 'Resultado con ventas', var: 'VaR 95%', dd: 'Máxima caída', port: 'Cartera vs S&P 500', insights: 'Observaciones',
   expo: 'Exposición por sector', factors: 'Sensibilidad a factores', holdings: 'Posiciones', riskContrib: 'Contribución al riesgo', proj: 'Proyección',
   mu: 'Retorno esperado', sigma: 'Volatilidad', P10: 'Pesimista (P10)', P50: 'Mediana', P90: 'Optimista (P90)', hit: 'Probabilidad de meta',
   vsSpx: '¿Vale la pena vs el S&P 500?', erTbl: 'Retorno esperado por posición', ma200: 'vs media 200 días', rsi: 'RSI 14', r52: 'Rango 52 semanas' };
@@ -822,11 +829,26 @@ const SORTS = [['mv', 'Valor'], ['chgPct', 'Hoy'], ['plPct', 'Resultado %'], ['r
 const clp = v => v == null ? '—' : (v < 0 ? '−' : '') + '$' + nf(Math.abs(v), 0);
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const mesLbl = k => MES[+k.slice(5) - 1] + ' ' + k.slice(2, 4);
+const DOLK = { b: 'Compra', s: 'Venta', r: 'Retiro' };
 function moneyCards(M, T, mine) {
   const maxM = Math.max(...M.months.map(m => m[2]));
   const r = (l, sub, v, cls = '', v2 = '') => `<div class="row" style="cursor:default"><span class="l"><b>${l}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="r"><b class="${cls}">${v}</b>${v2 ? `<small style="color:var(--muted)">${v2}</small>` : ''}</span></div>`;
-  return card(mine ? 'Cuánto has invertido' : 'Cuánto ha invertido', 'invested', `Fintual hasta el ${shortDate(M.asof)} · pesos estimados`, `<div class="list">
-      ${r('Compras', `${M.n} compras`, usd(M.buy[0]), '', clp(M.buy[1]))}${r('Ventas', 'recibido', usd(-M.sell[0]), '', clp(-M.sell[1]))}${r('Dividendos', 'recibidos', usd(-M.div[0]), '', clp(-M.div[1]))}${r(`De ${mine ? 'tu' : 'su'} bolsillo`, 'aproximado', usd(M.net[0]), '', clp(M.net[1]))}</div>`)
+  const X = M.total;
+  return (X ? card(`${mine ? 'Tu' : 'Su'} total: acciones y dólares`, 'total', X.dol ? 'Pesos reales de tus depósitos hasta el ' + shortDate(X.dol.asof) : 'Todo lo que tienes en Fintual · pesos estimados', `<div class="list">
+      ${r('Acciones y fondos', '', usd(T.mv), '', clp(M.mvClp))}${r('Dólares sin invertir', '', usd(X.cash), '', clp(X.cash * M.fx))}${r('Total hoy', '', usd(X.val[0]), '', clp(X.val[1]))}
+      ${X.dol ? r('Dólares comprados', `${X.dol.n} veces · promedio $${nf(X.dol.fxAvg, 0)}`, usd(X.dol.in[0]), '', clp(X.dol.in[1])) + (X.dol.out[0] ? r('Dólares vendidos', 'o retirados', usd(-X.dol.out[0]), '', clp(-X.dol.out[1])) : '') : ''}${r('Sigue puesto', `de ${mine ? 'tu' : 'su'} bolsillo`, usd(X.net[0]), '', clp(X.net[1]))}
+      ${r('Ganancia en dólares', '', usd(X.gain[0]), dir(X.gain[0]), pct(X.pct[0], 1))}${r('Ganancia en pesos', '', clp(X.gain[1]), dir(X.gain[1]), pct(X.pct[1], 1))}
+      ${r('Por tus inversiones', '', clp(X.byInv), dir(X.byInv))}${r('Por el dólar', '', clp(X.byFx), dir(X.byFx))}</div>${X.dol ? `<details style="margin-top:8px" ${S.dolOpen ? 'open' : ''} ontoggle="S.dolOpen = this.open"><summary style="color:var(--accent);font-weight:600;padding:10px 0">Ver las compras y ventas de dólares</summary><div class="list">${X.dol.ev.map(([d, k, u, c]) =>
+        r(DOLK[k], `${shortDate(d)} · a $${nf(c / u, 1)}`, usd(u), '', clp(c))).join('')}</div></details>` : ''}`)
+      + (X.bench ? card('Comparado con el S&P 500', 'benchSp', 'La misma plata, en las mismas fechas', `<div class="list">
+        ${[[mine ? 'Tu cartera' : 'Su cartera', X], ['Todo en S&P 500', X.bench]].map(([n, o]) => r(n, `${usd(o.gain[0])} · ${pct(o.pct[0], 1)}`, clp(o.gain[1]), dir(o.gain[1]), pct(o.pct[1], 1))).join('')}
+        ${r('Diferencia', usd(X.gain[0] - X.bench.gain[0]), clp(X.gain[1] - X.bench.gain[1]), dir(X.gain[1] - X.bench.gain[1]))}</div>`) : '')
+      + (X.costs ? card('Comisiones e impuestos', 'fees', 'Ya descontados de la ganancia · comisiones estimadas', `<div class="list">
+        ${r('Cambio de moneda', `${usd(X.costs.swapped)} a $4 por dólar`, clp(X.costs.fx))}${r('Órdenes sobre 10 al mes', `${X.costs.paid} órdenes al 0,1%`, clp(X.costs.orders * M.fx), '', usd(X.costs.orders))}
+        ${X.costs.tax ? r('Impuesto de EE.UU.', `dividendos por ${usd(X.costs.gross)}`, clp(X.costs.tax * M.fx), '', usd(X.costs.tax)) : ''}${r('Total', '', clp(X.costs.fx + (X.costs.orders + (X.costs.tax || 0)) * M.fx))}</div>`) : '')
+    : mine ? '<p class="vsub" style="margin:0 0 12px">Para ver tu ganancia total con los dólares sin invertir, pide en Fintual el mismo día los certificados de transacciones, de moneda extranjera y de inversión.</p>' : '')
+    + card(mine ? 'Cuánto has invertido' : 'Cuánto ha invertido', 'invested', `Fintual hasta el ${shortDate(M.asof)} · pesos estimados`, `<div class="list">
+      ${r('Compras', `${M.n} compras`, usd(M.buy[0]), '', clp(M.buy[1]))}${r('Ventas', 'recibido', usd(-M.sell[0]), '', clp(-M.sell[1]))}${r('Dividendos', 'recibidos', usd(-M.div[0]), '', clp(-M.div[1]))}${r('Neto en acciones', '', usd(M.net[0]), '', clp(M.net[1]))}</div>`)
     + card(`Lo que ${mine ? 'aún tienes' : 'aún tiene'}, en pesos`, 'fxEffect', `Dólar promedio de compra $${nf(M.fxAvg, 0)} · hoy $${nf(M.fx, 0)}`, `<div class="list">
       ${r('Costo', '', clp(M.costClp))}${r('Valor hoy', '', clp(M.mvClp))}${r('Por las acciones', '', clp(M.byStocks), dir(M.byStocks))}${r('Por el dólar', '', clp(M.byFx), dir(M.byFx))}${r('Resultado', '', clp(M.plClp), dir(M.plClp), pct(M.plClpPct, 1))}</div>`)
     + card(`Cuándo ${mine ? 'compraste' : 'compró'}`, 'buyMonths', 'Compras por mes en dólares · dólar promedio', `<div class="hbars">${M.months.map(([k, , u, c]) =>
@@ -861,6 +883,7 @@ function carteraHTML() {
       <div class="stat"><div class="l"><span>Resultado hoy</span>${ti('today')}</div><div class="v ${dir(T.today)}">${usdS(T.today)}</div><div class="d"><span class="${dir(T.todayPct)}">${pct(T.todayPct)}</span> · S&P ${pct(q('^GSPC').chgPct)}</div></div>
       ${V ? `<div class="stat"><div class="l"><span>Ganancia ventas</span>${ti('realized')}</div><div class="v ${dir(V.gain)}">${usdS(V.gain)}</div><div class="d"><span class="${dir(V.gainPct)}">${pct(V.gainPct)}</span> · ${V.n} venta${V.n === 1 ? '' : 's'}</div></div>
       <div class="stat"><div class="l"><span>Total con ventas</span>${ti('plAll')}</div><div class="v ${dir(all)}">${usdS(all)}</div><div class="d ${dir(all)}">${pct(all / (T.cost + V.cost))}</div></div>` : ''}
+      ${M && M.total ? `<div class="stat wide"><div class="l"><span>Ganancia total</span>${ti('total')}</div><div class="v ${dir(M.total.gain[1])}">${clp(M.total.gain[1])}</div><div class="d"><span class="${dir(M.total.gain[1])}">${pct(M.total.pct[1])}</span> · en dólares ${pct(M.total.pct[0])}</div></div>` : ''}
       ${M ? `<div class="stat wide"><div class="l"><span>Resultado en pesos</span>${ti('plClp')}</div><div class="v ${dir(M.plClp)}">${clp(M.plClp)}</div><div class="d"><span class="${dir(M.plClp)}">${pct(M.plClpPct)}</span> · por el dólar ${clp(M.byFx)}</div></div>` : ''}
       <div class="stat"><div class="l"><span>Beta vs S&P</span>${ti('beta')}</div><div class="v">${nf(st.beta, 2)}</div><div class="d">${st.beta > 1 ? 'Más agresiva que el mercado' : 'Más defensiva'}</div></div>
       <div class="stat"><div class="l"><span>Volatilidad</span>${ti('vol')}</div><div class="v">${pct(st.vol, 1, false)}</div><div class="d">S&P 500: ${pct(st.spxVol, 1, false)}</div></div>
