@@ -1283,6 +1283,7 @@ function proyHTML() {
   const aportes = [0, 50, 100, 250, 500, 1000, 2000].map(v => `<option value="${v}" ${+S.projAporte === v ? 'selected' : ''}>US$${nf(v, 0)} / mes</option>`).join('');
   const maxEr = Math.max(...p.holdings.map(h => h.er));
   return `<h2 class="vt">Proyección</h2><p class="vsub">¿Cuánto podría valer tu cartera? 2.000 escenarios simulados</p>
+    <a class="card" href="simulaciones.html" style="display:block;color:inherit;text-decoration:none"><b style="color:var(--accent)">Carteras contra el S&P 500 ›</b><p class="sub" style="margin:4px 0 0">Cientos de carteras simuladas a 5, 10 y 19 años. Marca grupos o arma tu propia mezcla.</p></a>
     <div class="card">
       ${segHTML('projScen', Object.keys(sc).map(k => [k, k === 'port' ? 'Mi cartera' : k === 'SPY' ? 'S&P 500' : 'Nasdaq 100']))}
       ${segHTML('projH', [['5', '5 años'], ['10', '10 años'], ['20', '20 años'], ['30', '30 años']])}
