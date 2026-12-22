@@ -26,6 +26,8 @@ import openpyxl
 import pandas as pd
 import requests
 
+import fintual
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 EXCEL = os.path.join(BASE, "Portafolio_de_Inversiones.xlsx")
 OUT = os.path.join(BASE, "data.js")
@@ -610,20 +612,76 @@ def clean_positions(raw):
     return out
 
 
-def clean_sales(raw):
-    """Ventas leídas del certificado de Fintual (ver fintual.sales) con la ganancia realizada; None si no hay."""
+def read_events(raw):
+    """Movimientos de Fintual (compras, ventas, dividendos, splits) o None si no vienen o no se entienden."""
     try:
-        rows = [{"date": str(d), "sym": str(s), "name": str(n), "shares": float(q), "usd": float(u), "cost": float(c),
-                 "gain": round(float(u) - float(c), 2), "gainPct": clean(float(u) / float(c) - 1, 5) if float(c) else None}
-                for d, s, n, q, u, c in raw["list"]]
-        n, usd, cost = int(raw["n"]), float(raw["usd"]), float(raw["cost"])
-        rows = [r for r in rows if re.match(r"^\d{4}-\d{2}-\d{2}$", r["date"])]
-    except (KeyError, TypeError, ValueError):
+        return fintual.unpack(raw) or None
+    except (KeyError, TypeError, ValueError, AttributeError):
         return None
-    if not n or not rows:
+
+
+def build_sales(events):
+    """Ventas con la ganancia realizada; None si no hay."""
+    v = fintual.sales(events)
+    if not v["n"]:
         return None
-    return {"asof": str(raw.get("asof") or ""), "n": n, "usd": usd, "cost": cost, "gain": round(usd - cost, 2),
-            "gainPct": clean(usd / cost - 1, 5) if cost else None, "rows": rows}
+    rows = [{"date": d, "sym": s, "name": n, "shares": q, "usd": u, "cost": c, "gain": round(u - c, 2),
+             "gainPct": clean(u / c - 1, 5) if c else None} for d, s, n, q, u, c in v["list"]]
+    return {"asof": max(e["date"] for e in events), "n": v["n"], "usd": v["usd"], "cost": v["cost"],
+            "gain": round(v["usd"] - v["cost"], 2), "gainPct": clean(v["usd"] / v["cost"] - 1, 5) if v["cost"] else None,
+            "rows": rows}
+
+
+def build_money(events, pf, fx, fx_now):
+    """Cuánto y cuándo se invirtió, en dólares y en pesos al dólar de mercado de cada día (el certificado no trae
+    pesos), y cuánto del resultado en pesos de lo que aún se tiene viene de las acciones y cuánto del dólar."""
+    def rate(day):
+        k = fx.index.searchsorted(pd.Timestamp(day), side="right") - 1
+        return float(fx.iloc[max(k, 0)])
+    order = {"split": 0, "buy": 1, "sell": 2, "div": 3}
+    tot = {k: [0.0, 0.0] for k in ("buy", "sell", "div")}
+    months, held, buys = {}, {}, []   # held: símbolo → [unidades, costo US$, costo en pesos]
+    for e in sorted(events, key=lambda e: (e["date"], order[e["t"]])):
+        h, r = held.setdefault(e["sym"].replace(".", "-"), [0.0, 0.0, 0.0]), rate(e["date"])
+        if e["t"] == "split":
+            h[0] *= e["ratio"]
+            continue
+        usd = e["net"] if e["t"] == "div" else e["usd"]
+        tot[e["t"]][0] += usd
+        tot[e["t"]][1] += usd * r
+        if e["t"] == "buy":
+            h[0], h[1], h[2] = h[0] + e["qty"], h[1] + usd, h[2] + usd * r
+            m = months.setdefault(e["date"][:7], [0, 0.0, 0.0])
+            m[0], m[1], m[2] = m[0] + 1, m[1] + usd, m[2] + usd * r
+            buys.append([e["date"], e["sym"].replace(".", "-"), e["name"], round(e["qty"], 9), round(usd, 2), round(r, 1)])
+        elif e["t"] == "sell" and h[0]:
+            keep = 1 - min(e["qty"], h[0]) / h[0]
+            held[e["sym"].replace(".", "-")] = [x * keep for x in h]
+    if not buys:
+        return None
+    avg_all = tot["buy"][1] / tot["buy"][0]
+    cost_clp = sum(r["cost"] * (held[r["sym"]][2] / held[r["sym"]][1] if held.get(r["sym"], [0, 0])[1] > 0 else avg_all)
+                   for r in pf["rows"])
+    mv, cost = pf["totals"]["mv"], pf["totals"]["cost"]
+    pl = mv * fx_now - cost_clp
+    return {"asof": max(e["date"] for e in events), "fx": round(fx_now, 1), "fxAvg": round(avg_all, 1), "n": len(buys),
+            **{k: [round(a, 2), round(b)] for k, (a, b) in tot.items()},
+            "net": [round(tot["buy"][0] - tot["sell"][0] - tot["div"][0], 2),
+                    round(tot["buy"][1] - tot["sell"][1] - tot["div"][1])],
+            "costClp": round(cost_clp), "mvClp": round(mv * fx_now), "plClp": round(pl),
+            "plClpPct": clean(pl / cost_clp, 5) if cost_clp else None,
+            "byStocks": round((mv - cost) * fx_now), "byFx": round(cost * fx_now - cost_clp),
+            "months": [[k, n, round(a, 2), round(b)] for k, (n, a, b) in sorted(months.items())], "buys": buys[::-1]}
+
+
+def usdclp():
+    """(serie diaria, valor actual) del dólar en pesos, con historia suficiente para todas las compras."""
+    d = yahoo_chart("CLP=X", "10y", "1d")
+    if not d or not d["t"]:
+        raise RuntimeError("sin datos de USD/CLP")
+    ser = pd.Series(d["c"], index=pd.to_datetime(d["t"], unit="s").normalize(), dtype="float64").dropna()
+    ser = ser[~ser.index.duplicated(keep="last")]
+    return ser, float(d["meta"].get("regularMarketPrice") or ser.iloc[-1])
 
 
 def fintual_positions():
@@ -679,12 +737,12 @@ def read_extra_portfolios():
         if hold:
             name = c.get("nombre", "Sin nombre")
             out[name] = {"name": name, "source": c.get("fuente", ""), "note": c.get("nota", ""), "holdings": hold,
-                         "sales": clean_sales(c.get("ventas"))}
+                         "events": read_events(c.get("mov"))}
     for c in (_FINTUAL or {}).get("carteras") or []:
         hold, name = clean_positions(c.get("positions")), str(c.get("nombre") or "").strip()
         if hold and name:
             out[name] = {"name": name, "source": f"Fintual, certificado del {c.get('asof', '?')}", "note": "",
-                         "holdings": hold, "sales": clean_sales(c.get("ventas"))}
+                         "holdings": hold, "events": read_events(c.get("mov"))}
     return list(out.values())
 
 
@@ -838,14 +896,29 @@ def build(cfg):
 
     # ---- portafolio
     portfolio = build_portfolio(holdings, df, quotes, rets, prof)
-    portfolio["sales"] = clean_sales((_FINTUAL or {}).get("ventas"))
+    history = [(portfolio, read_events((_FINTUAL or {}).get("mov")))]
     others = []
     for e in extras:
         try:
-            others.append({"name": e["name"], "source": e["source"], "note": e["note"], "sales": e["sales"],
+            others.append({"name": e["name"], "source": e["source"], "note": e["note"],
                            **build_portfolio(e["holdings"], df, quotes, rets, prof)})
         except Exception as ex:
             log(f"cartera '{e['name']}' no disponible: {ex}")
+        else:
+            history.append((others[-1], e["events"]))
+    # compras y ventas del certificado de transacciones: ganancia realizada y resultado en pesos
+    history = [(pf, ev) for pf, ev in history if ev]
+    try:
+        fx = usdclp() if history else None
+    except Exception as ex:
+        fx = None
+        log(f"dólar en pesos no disponible: {ex}")
+    for pf, ev in history:
+        try:
+            pf["sales"] = build_sales(ev)
+            pf["money"] = build_money(ev, pf, *fx) if fx else None
+        except Exception as ex:
+            log(f"historial de compras y ventas no disponible: {type(ex).__name__}")
     for m in MODELS:
         try:
             others.append(build_model(m, portfolio["totals"]["mv"], df, quotes, rets, prof))
@@ -1515,7 +1588,7 @@ def build_model(m, amount, df, q, rets, prof):
                           for s, w in m["weights"].items()], df, q, rets, prof)
     for x in pf["rows"] + [pf["totals"]]:
         x.update(cost=None, pl=None, plPct=None)
-    return {"name": m["name"], "source": m["source"], "note": m["note"], "sales": None, "model": True, **pf}
+    return {"name": m["name"], "source": m["source"], "note": m["note"], "model": True, **pf}
 
 
 def build_portfolio(holdings, df, q, rets, prof):

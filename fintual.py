@@ -124,6 +124,30 @@ def sales(events, limit=60):
             "list": out[::-1][:limit]}
 
 
+CODES = {"buy": "b", "sell": "s", "div": "d", "split": "x"}
+
+
+def pack(events):
+    """Movimientos en formato compacto (el mismo que guarda gmail_fintual.gs):
+    ev = [fecha, tipo, símbolo, US$, unidades]; en los splits el último valor es la razón."""
+    ev = sorted(events, key=lambda e: e["date"])
+    return {"asof": ev[-1]["date"] if ev else "", "names": {e["sym"]: e["name"] for e in ev},
+            "ev": [[e["date"], CODES[e["t"]], e["sym"], e.get("usd", e.get("net", 0)), e.get("qty", e.get("ratio", 0))]
+                   for e in ev]}
+
+
+def unpack(raw):
+    """Inverso de pack(); ValueError, KeyError o TypeError si el formato no es válido."""
+    kinds, out = {v: k for k, v in CODES.items()}, []
+    for d, c, sym, usd, qty in raw["ev"]:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d) or not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", sym):
+            raise ValueError("movimiento no válido")
+        e = {"t": kinds[c], "date": d, "sym": sym, "name": str(raw["names"].get(sym, sym))}
+        e.update({"split": {"ratio": float(qty)}, "div": {"net": float(usd)}}.get(e["t"], {"usd": float(usd), "qty": float(qty)}))
+        out.append(e)
+    return out
+
+
 def parse_balance(text):
     """Certificado de inversión: [(nombre, unidades, balance USD)] + caja pendiente de invertir."""
     t = normalize(text)
@@ -153,7 +177,7 @@ def main():
             who = sys.argv[i + 1]
             del sys.argv[i:i + 2]
         ev = parse_transactions(pdf_text(sys.argv[1]))
-        cur, sold = current(ev), {"asof": max((e["date"] for e in ev), default=""), **sales(ev)}  # último movimiento
+        cur, mov = current(ev), pack(ev)
         if not cur:
             sys.exit("No encontré compras en ese PDF: usa el certificado de transacciones. No se guardó nada.")
         if who:
@@ -164,7 +188,7 @@ def main():
                     data = json.load(f)
             lst = data.setdefault("carteras", [])
             new = {"nombre": who, "fuente": f"Fintual, importado el {date.today().isoformat()}", "nota": "",
-                   "posiciones": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "ventas": sold}
+                   "posiciones": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "mov": mov}
             at = next((k for k, c in enumerate(lst) if c.get("nombre") == who), None)
             if at is None:
                 lst.append(new)
@@ -175,10 +199,10 @@ def main():
             print(f"Guardada la cartera '{who}' ({len(cur)} posiciones) en carteras.json.")
             return
         out = {"asof": date.today().isoformat(),
-               "positions": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "ventas": sold}
+               "positions": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "mov": mov}
         dest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posiciones_fintual.json")
         with open(dest, "w", encoding="utf-8") as f:
-            json.dump(out, f, indent=1)
+            json.dump(out, f, ensure_ascii=False)
         print(f"Guardado {dest} ({len(cur)} posiciones). El panel del Mac lo usará en vez del Excel.")
         return
     tx = pdf_text(sys.argv[1])

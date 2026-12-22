@@ -481,6 +481,12 @@ const TIPS = {
   // cartera
   'mv': 'Valor actual de las posiciones del Excel con precios en vivo, frente a lo que costaron.',
   'pl': 'Ganancia o pérdida de las posiciones que aún tienes (valor − costo). No incluye lo que ya vendiste.',
+  'plClp': 'Lo que valen hoy en pesos tus posiciones menos lo que te costaron en pesos, usando el dólar de mercado del día de cada compra. Es una estimación: el dólar que te cobraron puede ser algo distinto. No incluye lo ya vendido ni dividendos.',
+  'invested': 'Compras menos lo que recibiste por ventas y dividendos: aproxima lo que ha salido de tu bolsillo, suponiendo que reinvertiste lo recibido. No incluye efectivo sin invertir.',
+  'fxEffect': 'Por las acciones: ganancia en dólares al dólar de hoy. Por el dólar: cuánto cambió en pesos lo que pagaste, solo porque el dólar subió o bajó desde tus compras.',
+  'buyMonths': 'Dólares comprados en acciones y fondos cada mes, y el dólar promedio de esas compras.',
+  'b_fx': 'Dólar de mercado en pesos el día de la compra (cierre). El que te cobraron puede ser algo distinto.',
+  'b_price': 'Precio por acción al que compraste (monto ÷ cantidad), sin ajustar por splits posteriores.',
   'realized': 'Lo que ganaste o perdiste al vender: monto recibido − costo promedio de compra de lo vendido. Sale del certificado de transacciones de Fintual; no incluye dividendos.',
   's_price': 'Precio por acción al que vendiste (recibido ÷ cantidad).',
   's_got': 'Monto en dólares de la venta, según el certificado.',
@@ -949,7 +955,7 @@ function portfolioHTML() {
   const maxW = Math.max(...P.rows.map(r => r.weight));
   const col = (key, label) => `<th data-sort="${key}"${ta('h_' + key)} class="${k === key ? 'sorted' : ''}">${label}${k === key ? (d > 0 ? ' ↑' : ' ↓') : ''}</th>`;
   const maxSec = P.sectors[0][1];
-  const V = P.sales, all = V ? T.pl + V.gain : null;   // ventas (certificado de Fintual) y resultado total con ellas
+  const M = P.money, V = P.sales, all = V ? T.pl + V.gain : null;   // ventas (certificado de Fintual) y resultado total con ellas
   const subt = mine ? 'Tus posiciones valorizadas con precios en vivo'
     : `${esc(P.source || 'carteras.json')} · ${P.rows.length} posiciones valorizadas con precios en vivo`;
   return `<section id="cartera"><div class="sec-head"><h2>${mine ? 'Mi cartera' : esc(P.name)}</h2><p>${subt}</p></div>
@@ -961,6 +967,7 @@ function portfolioHTML() {
       <div class="stat"><div class="l"><span${ta('today')}>Resultado hoy</span></div><div class="v ${dir(T.today)}">${usd(T.today)}</div><div class="d ${dir(T.todayPct)}">${pct(T.todayPct)} · S&P ${pct(q('^GSPC').chgPct)}</div></div>
       ${V ? `<div class="stat"><div class="l"><span${ta('realized')}>Ganancia por ventas</span></div><div class="v ${dir(V.gain)}">${usd(V.gain)}</div><div class="d ${dir(V.gainPct)}">${pct(V.gainPct)} · ${V.n} venta${V.n === 1 ? '' : 's'}</div></div>
       <div class="stat"><div class="l"><span${ta('plAll')}>Resultado con ventas</span></div><div class="v ${dir(all)}">${usd(all)}</div><div class="d ${dir(all)}">${pct(all / (T.cost + V.cost))}</div></div>` : ''}
+      ${M ? `<div class="stat"><div class="l"><span${ta('plClp')}>Resultado en pesos</span></div><div class="v ${dir(M.plClp)}">${clp(M.plClp)}</div><div class="d"><span class="${dir(M.plClp)}">${pct(M.plClpPct)}</span> · por el dólar ${clp(M.byFx)}</div></div>` : ''}
       <div class="stat"><div class="l"><span${ta('beta')}>Beta vs S&P 500</span></div><div class="v">${nf(st.beta, 2)}</div><div class="d">${st.beta > 1 ? 'Más agresiva que el mercado' : 'Más defensiva que el mercado'}</div></div>
       <div class="stat"><div class="l"><span${ta('vol')}>Volatilidad anual</span></div><div class="v">${pct(st.vol, 1, false)}</div><div class="d">S&P 500: ${pct(st.spxVol, 1, false)}</div></div>
       <div class="stat"><div class="l"><span${ta('var')}>VaR 95% (1 día)</span></div><div class="v">${usd(st.var95Usd, 0)}</div><div class="d">${pct(st.var95, 2, false)} · CVaR ${pct(st.cvar95, 2, false)}</div></div>
@@ -997,10 +1004,35 @@ function portfolioHTML() {
         <td>${nf(r.beta, 2)}</td><td>${nf(r.corrOil, 2)}</td><td>${nf(r.corrRates, 2)}</td><td class="${dir(r.vsMa200)}">${pct(r.vsMa200, 1)}</td><td>${rsiCell(r.rsi)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="${dir(T.todayPct)}">${pct(T.todayPct)}</td><td class="${dir(T.today)}"><b>${usd(T.today)}</b></td><td><b>${usd(T.mv)}</b></td><td>100%</td>
         <td class="${dir(T.pl)}"><b>${usd(T.pl)}</b></td><td class="${dir(T.plPct)}">${pct(T.plPct, 1)}</td><td colspan="6"></td></tr></tfoot></table></div></div>
+    ${M ? moneyHTML(M, T, mine) : ''}
     ${V ? salesHTML(V, mine) : ''}
   </section>`;
 }
 
+const clp = v => v == null ? '—' : (v < 0 ? '−' : '') + '$' + nf(Math.abs(v), 0);
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const mesLbl = k => MES[+k.slice(5) - 1] + ' ' + k.slice(2, 4);
+function moneyHTML(M, T, mine) {
+  const maxM = Math.max(...M.months.map(m => m[2])), tr = (l, [u, c], b, tip) => `<tr><td${tip ? ta(tip) : ''}>${b ? `<b>${l}</b>` : l}</td><td>${b ? `<b>${usd(u)}</b>` : usd(u)}</td><td>${b ? `<b>${clp(c)}</b>` : clp(c)}</td></tr>`;
+  const eff = (l, v) => `<tr><td>${l}</td><td></td><td class="${dir(v)}">${clp(v)}</td></tr>`;
+  return `<div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3${ta('invested')}>${mine ? 'Cuánto has invertido' : 'Cuánto ha invertido'}</h3><p class="sub">Movimientos de Fintual hasta el ${shortDate(M.asof)} · pesos estimados con el dólar de cada día</p>
+      <div class="tbl-wrap"><table class="t"><thead><tr><th></th><th>Dólares</th><th>Pesos</th></tr></thead><tbody>
+        ${tr(`Compras (${M.n})`, M.buy)}${tr('Ventas', [-M.sell[0], -M.sell[1]])}${tr('Dividendos recibidos', [-M.div[0], -M.div[1]])}${tr('Puesto de tu bolsillo, aprox.'.replace('tu', mine ? 'tu' : 'su'), M.net, true)}
+      </tbody></table></div>
+      <h3 style="margin-top:18px"${ta('fxEffect')}>Lo que ${mine ? 'aún tienes' : 'aún tiene'}, en pesos</h3><p class="sub">Dólar promedio de compra $${nf(M.fxAvg, 0)} · hoy $${nf(M.fx, 0)}</p>
+      <div class="tbl-wrap"><table class="t"><tbody>
+        ${tr('Costo', [T.cost, M.costClp])}${tr('Valor hoy', [T.mv, M.mvClp])}${eff('Ganancia por las acciones', M.byStocks)}${eff('Ganancia por el dólar', M.byFx)}
+        <tr><td><b>Resultado</b></td><td class="${dir(T.pl)}"><b>${usd(T.pl)}</b></td><td class="${dir(M.plClp)}"><b>${clp(M.plClp)} (${pct(M.plClpPct, 1)})</b></td></tr>
+      </tbody></table></div></div>
+    <div class="card"><h3${ta('buyMonths')}>Cuándo ${mine ? 'compraste' : 'compró'}</h3><p class="sub">Compras por mes en dólares · dólar promedio del mes</p><div class="hbars">
+      ${M.months.map(([k, n, u, c]) => `<div class="hbar" title="${n} compra${n === 1 ? '' : 's'}"><span>${mesLbl(k)} <small style="color:var(--muted)">$${nf(c / u, 0)}</small></span><span class="track"><span class="fill" style="display:block;width:${(u / maxM * 100).toFixed(1)}%"></span></span><span class="num">${usd(u, 0)}</span></div>`).join('')}
+    </div></div></div>
+    <details class="card" style="margin-top:14px" ${S.buysOpen ? 'open' : ''} ontoggle="S.buysOpen = this.open"><summary style="cursor:pointer;font-weight:640">Ver las ${M.n} compras, una por una</summary>
+      <div class="tbl-wrap" style="max-height:460px;overflow:auto;margin-top:10px"><table class="t"><thead><tr><th>Activo</th><th>Fecha</th><th>Cantidad</th><th${ta('b_price')}>P. compra</th><th>Monto</th><th${ta('b_fx')}>Dólar</th><th${ta('b_fx')}>En pesos</th></tr></thead><tbody>
+      ${M.buys.map(([d, s, n, q, u, r]) => `<tr><td><span class="sym">${esc(s)}</span><span class="nm">${esc(n)}</span></td><td>${shortDate(d)}</td><td>${nf(q, q >= 1 ? 4 : 6)}</td><td>${q ? nf(u / q, 2) : '—'}</td><td>${usd(u)}</td><td>${nf(r, 0)}</td><td>${clp(u * r)}</td></tr>`).join('')}
+      </tbody></table></div></details>`;
+}
 function salesHTML(V, mine) {
   return `<div class="card" style="margin-top:14px"><h3${ta('realized')}>${mine ? 'Lo que has vendido' : 'Ventas'}</h3>
     <p class="sub">Según el certificado de Fintual${V.asof ? ' del ' + shortDate(V.asof) : ''} · las ventas posteriores aparecen con el próximo certificado de transacciones</p>

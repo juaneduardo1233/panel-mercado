@@ -424,6 +424,10 @@ const TIPS = {
   'r52': 'Dónde está el precio entre el mínimo (izquierda) y el máximo (derecha) de las últimas 52 semanas.',
   'mv': 'Valor actual de las posiciones del Excel con precios en vivo, frente a lo que costaron.',
   'pl': 'Ganancia o pérdida de las posiciones que aún tienes (valor − costo). No incluye lo que ya vendiste.',
+  'plClp': 'Lo que valen hoy en pesos tus posiciones menos lo que te costaron en pesos, usando el dólar de mercado del día de cada compra. Es una estimación: el dólar que te cobraron puede ser algo distinto. No incluye lo ya vendido ni dividendos.',
+  'invested': 'Compras menos lo que recibiste por ventas y dividendos: aproxima lo que ha salido de tu bolsillo, suponiendo que reinvertiste lo recibido. No incluye efectivo sin invertir.',
+  'fxEffect': 'Por las acciones: ganancia en dólares al dólar de hoy. Por el dólar: cuánto cambió en pesos lo que pagaste, solo porque el dólar subió o bajó desde tus compras.',
+  'buyMonths': 'Dólares comprados en acciones y fondos cada mes, y el dólar promedio de esas compras.',
   'realized': 'Lo que ganaste o perdiste al vender: monto recibido − costo promedio de compra de lo vendido. Sale del certificado de transacciones de Fintual; no incluye dividendos.',
   'plAll': 'Resultado de lo que aún tienes + ganancia de lo que ya vendiste. El % se calcula sobre todo lo comprado (costo actual + costo de lo vendido). No incluye dividendos.',
   'today': 'Ganancia o pérdida del día, comparada con el S&P 500.',
@@ -467,7 +471,7 @@ const TIPS = {
 const NAMES = { regime: 'Régimen de riesgo', HY: 'Spread High Yield', perf: 'Rendimiento comparado', intra: 'Intradía S&P 500', rates: 'Rendimientos del Tesoro',
   curve: 'Curva de rendimientos', slope: 'Pendiente 10Y − 3M', real: 'Tasas reales', credit: 'Crédito', vix: 'VIX y VIX 3M', corr: 'Correlación móvil',
   energy: 'Energía vs tecnología', matrix: 'Correlaciones', sector: 'Rotación sectorial', monitor: 'Monitor', mv: 'Valor de mercado', pl: 'Resultado total',
-  today: 'Resultado hoy', beta: 'Beta', vol: 'Volatilidad', realized: 'Ganancia por ventas', plAll: 'Resultado con ventas', var: 'VaR 95%', dd: 'Máxima caída', port: 'Cartera vs S&P 500', insights: 'Observaciones',
+  today: 'Resultado hoy', beta: 'Beta', vol: 'Volatilidad', plClp: 'Resultado en pesos', invested: 'Cuánto has invertido', fxEffect: 'Resultado en pesos', buyMonths: 'Compras por mes', realized: 'Ganancia por ventas', plAll: 'Resultado con ventas', var: 'VaR 95%', dd: 'Máxima caída', port: 'Cartera vs S&P 500', insights: 'Observaciones',
   expo: 'Exposición por sector', factors: 'Sensibilidad a factores', holdings: 'Posiciones', riskContrib: 'Contribución al riesgo', proj: 'Proyección',
   mu: 'Retorno esperado', sigma: 'Volatilidad', P10: 'Pesimista (P10)', P50: 'Mediana', P90: 'Optimista (P90)', hit: 'Probabilidad de meta',
   vsSpx: '¿Vale la pena vs el S&P 500?', erTbl: 'Retorno esperado por posición', ma200: 'vs media 200 días', rsi: 'RSI 14', r52: 'Rango 52 semanas' };
@@ -815,6 +819,21 @@ function mkMonitor() {
 /* ---------- CARTERA */
 const SHOCKS = { 'Petróleo': 0.10, 'Tasa 10Y': 0.10, 'Energía': 0.05, 'Tecnología': 0.05, 'Semiconductores': 0.05, 'Dólar': 0.02, 'High Yield': 0.01 };
 const SORTS = [['mv', 'Valor'], ['chgPct', 'Hoy'], ['plPct', 'Resultado %'], ['riskContrib', 'Riesgo'], ['vsMa200', 'Tendencia'], ['rsi', 'RSI']];
+const clp = v => v == null ? '—' : (v < 0 ? '−' : '') + '$' + nf(Math.abs(v), 0);
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const mesLbl = k => MES[+k.slice(5) - 1] + ' ' + k.slice(2, 4);
+function moneyCards(M, T, mine) {
+  const maxM = Math.max(...M.months.map(m => m[2]));
+  const r = (l, sub, v, cls = '', v2 = '') => `<div class="row" style="cursor:default"><span class="l"><b>${l}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="r"><b class="${cls}">${v}</b>${v2 ? `<small style="color:var(--muted)">${v2}</small>` : ''}</span></div>`;
+  return card(mine ? 'Cuánto has invertido' : 'Cuánto ha invertido', 'invested', `Fintual hasta el ${shortDate(M.asof)} · pesos estimados`, `<div class="list">
+      ${r('Compras', `${M.n} compras`, usd(M.buy[0]), '', clp(M.buy[1]))}${r('Ventas', 'recibido', usd(-M.sell[0]), '', clp(-M.sell[1]))}${r('Dividendos', 'recibidos', usd(-M.div[0]), '', clp(-M.div[1]))}${r(`De ${mine ? 'tu' : 'su'} bolsillo`, 'aproximado', usd(M.net[0]), '', clp(M.net[1]))}</div>`)
+    + card(`Lo que ${mine ? 'aún tienes' : 'aún tiene'}, en pesos`, 'fxEffect', `Dólar promedio de compra $${nf(M.fxAvg, 0)} · hoy $${nf(M.fx, 0)}`, `<div class="list">
+      ${r('Costo', '', clp(M.costClp))}${r('Valor hoy', '', clp(M.mvClp))}${r('Por las acciones', '', clp(M.byStocks), dir(M.byStocks))}${r('Por el dólar', '', clp(M.byFx), dir(M.byFx))}${r('Resultado', '', clp(M.plClp), dir(M.plClp), pct(M.plClpPct, 1))}</div>`)
+    + card(`Cuándo ${mine ? 'compraste' : 'compró'}`, 'buyMonths', 'Compras por mes en dólares · dólar promedio', `<div class="hbars">${M.months.map(([k, , u, c]) =>
+      `<div class="hbar"><span>${mesLbl(k)} <small style="color:var(--muted)">$${nf(c / u, 0)}</small></span><span class="track"><span class="fill" style="width:${(u / maxM * 100).toFixed(1)}%"></span></span><span class="num">${usd(u, 0)}</span></div>`).join('')}</div>
+      <details style="margin-top:12px" ${S.buysOpen ? 'open' : ''} ontoggle="S.buysOpen = this.open"><summary style="color:var(--accent);font-weight:600;padding:10px 0">Ver las ${M.n} compras</summary><div class="list">${M.buys.map(([d, s, , , u, x]) =>
+      r(esc(s), `${shortDate(d)} · dólar $${nf(x, 0)}`, usd(u), '', clp(u * x))).join('')}</div></details>`);
+}
 function carteraHTML() {
   const pfs = PFS(), P = PF(), T = P.totals, st = P.stats, k = S.sort, mine = PFS()[+S.pf] == null || S.pf === '0';
   const rows = sortRows(P.rows, SORTS.some(x => x[0] === k) ? k : 'mv');
@@ -829,7 +848,7 @@ function carteraHTML() {
     ${pfs.length > 1 ? `<div style="margin:0 0 12px;overflow-x:auto">${segHTML('pf', pfs.map((x, i) => [String(i), x.name]))}</div>` : ''}
     ${P.note ? `<p class="vsub" style="margin:-4px 0 12px">⚠️ ${esc(P.note)}</p>` : ''}
     ${segHTML('cv', [['res', 'Resumen'], ['tbl', 'Tabla'], ['tec', 'Técnico'], ['fun', 'Fundamentales'], ['ana', 'Análisis'], ['sim', 'Simulador']])}`;
-  const V = P.sales, all = V ? T.pl + V.gain : null;   // ventas (certificado de Fintual) y resultado total con ellas
+  const M = P.money, V = P.sales, all = V ? T.pl + V.gain : null;   // ventas (certificado de Fintual) y resultado total con ellas
   if (S.cv === 'fun') return head + fundHTML(P);
   if (S.cv === 'tbl') return head + posTable(P);
   if (S.cv === 'tec') return head + techTable(P);
@@ -842,6 +861,7 @@ function carteraHTML() {
       <div class="stat"><div class="l"><span>Resultado hoy</span>${ti('today')}</div><div class="v ${dir(T.today)}">${usdS(T.today)}</div><div class="d"><span class="${dir(T.todayPct)}">${pct(T.todayPct)}</span> · S&P ${pct(q('^GSPC').chgPct)}</div></div>
       ${V ? `<div class="stat"><div class="l"><span>Ganancia ventas</span>${ti('realized')}</div><div class="v ${dir(V.gain)}">${usdS(V.gain)}</div><div class="d"><span class="${dir(V.gainPct)}">${pct(V.gainPct)}</span> · ${V.n} venta${V.n === 1 ? '' : 's'}</div></div>
       <div class="stat"><div class="l"><span>Total con ventas</span>${ti('plAll')}</div><div class="v ${dir(all)}">${usdS(all)}</div><div class="d ${dir(all)}">${pct(all / (T.cost + V.cost))}</div></div>` : ''}
+      ${M ? `<div class="stat wide"><div class="l"><span>Resultado en pesos</span>${ti('plClp')}</div><div class="v ${dir(M.plClp)}">${clp(M.plClp)}</div><div class="d"><span class="${dir(M.plClp)}">${pct(M.plClpPct)}</span> · por el dólar ${clp(M.byFx)}</div></div>` : ''}
       <div class="stat"><div class="l"><span>Beta vs S&P</span>${ti('beta')}</div><div class="v">${nf(st.beta, 2)}</div><div class="d">${st.beta > 1 ? 'Más agresiva que el mercado' : 'Más defensiva'}</div></div>
       <div class="stat"><div class="l"><span>Volatilidad</span>${ti('vol')}</div><div class="v">${pct(st.vol, 1, false)}</div><div class="d">S&P 500: ${pct(st.spxVol, 1, false)}</div></div>
       <div class="stat"><div class="l"><span>VaR 95% 1 día</span>${ti('var')}</div><div class="v">${usd(st.var95Usd, 0)}</div><div class="d">${pct(st.var95, 2, false)} · CVaR ${pct(st.cvar95, 2, false)}</div></div>
@@ -851,6 +871,7 @@ function carteraHTML() {
       return `<button class="row" data-asset="${esc(r.sym)}"><span class="l"><b>${esc(r.sym)}</b><small>${esc(r.name)} · ${pct(r.weight, 1, false)}</small></span>
         <span class="r"><b>${a}</b><small style="color:var(--muted)">${b}</small></span></button>`; }).join('')}</div>
       <button class="row" data-cv="tbl" style="justify-content:center;color:var(--accent);font-weight:600;min-height:46px">Ver tabla completa: pesos, cantidades, precio promedio, RSI ›</button>`)}
+    ${M ? moneyCards(M, T, mine) : ''}
     ${V ? card(mine ? 'Lo que has vendido' : 'Ventas', 'realized', `Certificado de Fintual${V.asof ? ' del ' + shortDate(V.asof) : ''}${V.n > V.rows.length ? ` · últimas ${V.rows.length} de ${V.n}` : ''}`, `<div class="list">${V.rows.map(r =>
       `<div class="row" style="cursor:default"><span class="l"><b>${esc(r.sym)}</b><small>${shortDate(r.date)} · recibiste ${usd(r.usd)}</small></span>
         <span class="r"><b class="${dir(r.gain)}">${r.gain > 0 ? '+' : ''}${usd(r.gain)}</b><small class="${dir(r.gainPct)}">${pct(r.gainPct, 1)}</small></span></div>`).join('')}</div>`) : ''}

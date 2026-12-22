@@ -6,7 +6,7 @@
  * El panel en GitHub las pide a este script con una clave secreta en cada actualización.
  *
  * Lo que sale de tu cuenta de Google: solo símbolo, nombre de la empresa, número de acciones, precio
- * promedio de compra y tus ventas (fecha, cantidad, monto y costo). Tu nombre, RUT y el resto del PDF nunca salen de Google.
+ * promedio, y tus compras, ventas y dividendos (fecha, cantidad y monto). Tu nombre, RUT y el resto del PDF nunca salen de Google.
  *
  * Además hace de "despertador" del panel: le pide a GitHub que se actualice cada 15 minutos en
  * horario de mercado y cada 2 horas fuera de él (las tareas programadas de GitHub no son confiables),
@@ -86,17 +86,16 @@ function verCarteras() {
   if (!otras.length) Logger.log('No hay otras carteras: agrega CARTERA_2 en Propiedades del script.');
 }
 
-/** Lo que recibe GitHub: tus posiciones y ventas y, en `carteras`, las de las otras personas (sin su correo). */
+/** Lo que recibe GitHub: tus posiciones y movimientos y, en `carteras`, las de las otras personas (sin su correo). */
 function respuesta() {
   const props = PropertiesService.getScriptProperties();
   const data = JSON.parse(props.getProperty('POSICIONES') || '{"error":"sin posiciones todavía"}');
-  const ventas = p => JSON.parse(props.getProperty(p + '_VENTAS') || 'null');
-  data.ventas = ventas('POSICIONES');
+  data.mov = leerMovimientos('POSICIONES');
   let otras = [];
   try { otras = otrasCarteras(); } catch (err) { Logger.log(err.message); }
   data.carteras = otras.map(o => {
     const d = JSON.parse(props.getProperty(o.prop) || 'null');
-    return d && { nombre: o.nombre, asof: d.asof, positions: d.positions, ventas: ventas(o.prop) };
+    return d && { nombre: o.nombre, asof: d.asof, positions: d.positions, mov: leerMovimientos(o.prop) };
   }).filter(Boolean);
   return JSON.stringify(data);
 }
@@ -164,7 +163,7 @@ function procesar(texto, fecha, otra) {
     if (!n('buy')) throw new Error('el certificado de transacciones no tiene compras legibles');
     const pos = posicionesActuales(ev);
     guardar({ asof, source: 'transacciones', positions: pos, cash: previo.cash }, prop);
-    guardar(Object.assign({ asof }, ventasRealizadas(ev)), prop + '_VENTAS');
+    guardarMovimientos(movimientos(ev), prop);
     avisar('Panel actualizado desde Fintual' + quien,
       `Leí ${n('buy')} compras, ${n('sell')} ventas, ${n('div')} dividendos y ${n('split')} splits.\n` +
       `Posiciones actuales: ${pos.length} · costo total US$ ${pos.reduce((a, p) => a + p.cost, 0).toFixed(2)}.\n` +
@@ -294,22 +293,30 @@ function posicionesActuales(ev) {
   })).sort((a, b) => b.cost - a.cost);
 }
 
-/** Ventas con su costo promedio al momento de vender: totales y detalle de las últimas 60
-    [fecha, símbolo, nombre, unidades, US$ recibidos, US$ de costo]. Igual que sales() de fintual.py. */
-function ventasRealizadas(ev) {
-  const orden = { split: 0, buy: 1, sell: 2, div: 3 }, st = {}, out = [];
-  ev.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : orden[a.t] - orden[b.t]).forEach(e => {
-    const p = st[e.sym] || (st[e.sym] = { units: 0, cost: 0 });
-    if (e.t === 'buy') { p.units += e.qty; p.cost += e.usd; }
-    else if (e.t === 'split') p.units *= e.ratio;
-    else if (e.t === 'sell') {
-      const q = Math.min(e.qty, p.units), costo = p.units ? p.cost / p.units * q : 0;
-      p.units -= q; p.cost -= costo;
-      out.push([e.date, e.sym.replace('.', '-'), e.name.slice(0, 40), +e.qty.toFixed(9), +e.usd.toFixed(2), +costo.toFixed(2)]);
-    }
-  });
-  const suma = i => +out.reduce((a, x) => a + x[i], 0).toFixed(2);
-  return { n: out.length, usd: suma(4), cost: suma(5), list: out.reverse().slice(0, 60) };
+/** Movimientos en formato compacto (igual que pack() de fintual.py): [fecha, tipo, símbolo, US$, unidades o razón del split]. */
+function movimientos(ev) {
+  const tipo = { buy: 'b', sell: 's', div: 'd', split: 'x' }, names = {};
+  ev = ev.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  ev.forEach(e => { names[e.sym] = e.name; });
+  const v = (...x) => { const y = x.find(z => z !== undefined); return y === undefined ? 0 : y; };
+  return { asof: ev.length ? ev[ev.length - 1].date : '', names, ev: ev.map(e => [e.date, tipo[e.t], e.sym, v(e.usd, e.net), v(e.qty, e.ratio)]) };
+}
+
+/** Guarda los movimientos en trozos: Google admite hasta 9 KB por propiedad. */
+function guardarMovimientos(mov, prop) {
+  const props = PropertiesService.getScriptProperties(), json = JSON.stringify(mov), nuevas = {};
+  const n = Math.ceil(json.length / 4000), antes = Number(props.getProperty(prop + '_MOV') || 0);
+  for (let i = 0; i < n; i++) nuevas[prop + '_MOV_' + i] = json.slice(i * 4000, (i + 1) * 4000);
+  nuevas[prop + '_MOV'] = String(n);
+  props.setProperties(nuevas);
+  for (let i = n; i < antes; i++) props.deleteProperty(prop + '_MOV_' + i);
+}
+
+function leerMovimientos(prop) {
+  const todas = PropertiesService.getScriptProperties().getProperties(), n = Number(todas[prop + '_MOV'] || 0);
+  let json = '';
+  for (let i = 0; i < n; i++) json += todas[prop + '_MOV_' + i] || '';
+  try { return n ? JSON.parse(json) : null; } catch (err) { return null; }
 }
 
 function leerBalance(texto) {
