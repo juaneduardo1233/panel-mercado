@@ -116,13 +116,26 @@ SIM_ETFS = {"SPY": "Índice S&P 500", "QQQ": "Índice Nasdaq 100", "IWM": "Índi
             "XLRE": "Inmobiliario", "XLC": "Comunicaciones", "SMH": "Semiconductores",
             "SHY": "Renta fija", "IEF": "Renta fija", "TLT": "Renta fija", "LQD": "Renta fija", "HYG": "Renta fija"}
 
+# Carteras modelo: públicas y fijas, para comparar. Se valorizan con el mismo monto que la cartera propia
+# (así las cifras en US$ son comparables); no tienen costo de compra ni resultado.
+MODELS = [{
+    "name": "Ray Dalio", "source": "Cartera modelo All Weather",
+    "note": "Es la versión para inversionistas particulares de su estrategia All Weather, no sus inversiones personales "
+            "(no son públicas). Usa el mismo monto que tu cartera. Los rendimientos no incluyen dividendos ni intereses, "
+            "lo que perjudica a esta cartera más que a las otras: 55% está en bonos.",
+    "weights": {"VTI": 0.30, "TLT": 0.40, "IEF": 0.15, "GLD": 0.075, "DBC": 0.075},
+}]
+MODEL_INFO = {"VTI": ("Acciones de EE.UU. (total)", "Índice EE.UU."), "TLT": ("Tesoro EE.UU. 20+ años", "Renta fija"),
+              "IEF": ("Tesoro EE.UU. 7-10 años", "Renta fija"), "GLD": ("Oro", "Oro"),
+              "DBC": ("Canasta de materias primas", "Materias primas")}
+
 # Universo adicional que el simulador ofrece (grandes empresas y ETFs populares); no aparecen en otras secciones
 SIM_EXTRA = """AAPL MSFT NVDA AMZN GOOGL META TSLA AVGO BRK-B JPM V MA UNH XOM LLY JNJ WMT PG HD COST ORCL NFLX CRM ADBE
 AMD INTC QCOM TXN MU AMAT LRCX KLAC ASML TSM ARM PLTR SNOW NOW SHOP UBER ABNB PYPL COIN MSTR DIS NKE SBUX MCD KO PEP
 PM MO ABBV MRK PFE BMY AMGN GILD TMO ISRG MDT CVS CVX COP SLB OXY EOG BA CAT DE GE HON LMT RTX UPS UNP GS MS BAC C
 WFC SCHW BLK AXP T VZ TMUS NEE DUK SO O VICI PLD AMT SPG IBM CSCO ANET PANW CRWD FTNT NET DDOG MRVL DELL HOOD RDDT
 SOFI NU MELI BABA PDD SPOT VTI VT VXUS VEA VWO EFA EEM SCHD VIG VYM JEPI JEPQ QQQM SOXX ARKK GLD SLV IAU BND AGG
-TIP VNQ IBIT ETHA""".split()
+TIP VNQ IBIT ETHA DBC""".split()
 FUTURES = {"ES=F": "S&P 500", "NQ=F": "Nasdaq 100", "YM=F": "Dow Jones", "RTY=F": "Russell 2000"}
 
 session = requests.Session()
@@ -327,6 +340,8 @@ def holding_info(sym, prof):
     """(nombre, sector): primero la lista manual HOLDING_INFO, luego la clasificación de Yahoo."""
     if sym in HOLDING_INFO:
         return HOLDING_INFO[sym]
+    if sym in MODEL_INFO:
+        return MODEL_INFO[sym]
     p = prof.get(sym)
     return (p["name"], p["sector"]) if p else (sym, "Otros")
 
@@ -595,6 +610,22 @@ def clean_positions(raw):
     return out
 
 
+def clean_sales(raw):
+    """Ventas leídas del certificado de Fintual (ver fintual.sales) con la ganancia realizada; None si no hay."""
+    try:
+        rows = [{"date": str(d), "sym": str(s), "name": str(n), "shares": float(q), "usd": float(u), "cost": float(c),
+                 "gain": round(float(u) - float(c), 2), "gainPct": clean(float(u) / float(c) - 1, 5) if float(c) else None}
+                for d, s, n, q, u, c in raw["list"]]
+        n, usd, cost = int(raw["n"]), float(raw["usd"]), float(raw["cost"])
+        rows = [r for r in rows if re.match(r"^\d{4}-\d{2}-\d{2}$", r["date"])]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not n or not rows:
+        return None
+    return {"asof": str(raw.get("asof") or ""), "n": n, "usd": usd, "cost": cost, "gain": round(usd - cost, 2),
+            "gainPct": clean(usd / cost - 1, 5) if cost else None, "rows": rows}
+
+
 def fintual_positions():
     """Posiciones importadas de los certificados de Fintual. Tienen prioridad sobre el Excel y el
     secreto porque reflejan cada compra (incluidas las fracciones en las bajadas)."""
@@ -647,12 +678,13 @@ def read_extra_portfolios():
         hold = clean_positions(c.get("posiciones"))
         if hold:
             name = c.get("nombre", "Sin nombre")
-            out[name] = {"name": name, "source": c.get("fuente", ""), "note": c.get("nota", ""), "holdings": hold}
+            out[name] = {"name": name, "source": c.get("fuente", ""), "note": c.get("nota", ""), "holdings": hold,
+                         "sales": clean_sales(c.get("ventas"))}
     for c in (_FINTUAL or {}).get("carteras") or []:
         hold, name = clean_positions(c.get("positions")), str(c.get("nombre") or "").strip()
         if hold and name:
             out[name] = {"name": name, "source": f"Fintual, certificado del {c.get('asof', '?')}", "note": "",
-                         "holdings": hold}
+                         "holdings": hold, "sales": clean_sales(c.get("ventas"))}
     return list(out.values())
 
 
@@ -806,13 +838,19 @@ def build(cfg):
 
     # ---- portafolio
     portfolio = build_portfolio(holdings, df, quotes, rets, prof)
+    portfolio["sales"] = clean_sales((_FINTUAL or {}).get("ventas"))
     others = []
     for e in extras:
         try:
-            others.append({"name": e["name"], "source": e["source"], "note": e["note"],
+            others.append({"name": e["name"], "source": e["source"], "note": e["note"], "sales": e["sales"],
                            **build_portfolio(e["holdings"], df, quotes, rets, prof)})
         except Exception as ex:
             log(f"cartera '{e['name']}' no disponible: {ex}")
+    for m in MODELS:
+        try:
+            others.append(build_model(m, portfolio["totals"]["mv"], df, quotes, rets, prof))
+        except Exception as ex:
+            log(f"cartera modelo '{m['name']}' no disponible: {ex}")
     if others:
         log("Carteras comparadas: " + ", ".join(f"{o['name']} ({len(o['rows'])} posiciones)" for o in others))
     try:
@@ -1466,6 +1504,18 @@ def build_signals(df, q, fred, rets):
             "Correlación moderada: la diversificación sectorial pierde efecto." if v < 0.6 else
             "Alta correlación: mercado movido por un factor macro común (tasas/liquidez).", "Macro")
     return sig
+
+
+def build_model(m, amount, df, q, rets, prof):
+    """Cartera modelo (pesos fijos) valorizada con `amount` dólares a los precios de hoy."""
+    missing = [s for s in m["weights"] if s not in q or s not in df]
+    if missing:
+        raise RuntimeError("sin precio: " + ", ".join(missing))
+    pf = build_portfolio([{"sym": s, "shares": amount * w / q[s]["price"], "avg": 0, "xl_price": None}
+                          for s, w in m["weights"].items()], df, q, rets, prof)
+    for x in pf["rows"] + [pf["totals"]]:
+        x.update(cost=None, pl=None, plPct=None)
+    return {"name": m["name"], "source": m["source"], "note": m["note"], "sales": None, "model": True, **pf}
 
 
 def build_portfolio(holdings, df, q, rets, prof):

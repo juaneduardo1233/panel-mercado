@@ -249,7 +249,7 @@ const usd = (v, d = 2) => v == null ? '—' : (v < 0 ? '−' : '') + 'US$' + nf(
 const dir = v => v == null || v === 0 ? 'flat' : v > 0 ? 'up' : 'down';
 const arrow = v => v == null || v === 0 ? '' : v > 0 ? '▲ ' : '▼ ';
 const q = s => D.quotes[s] || {};
-// carteras: 0 = la propia (Excel); el resto viene de carteras.json
+// carteras: 0 = la propia (Excel); el resto viene de carteras.json, Fintual o MODELS (panel_mercado.py)
 const PFS = () => [{ ...D.portfolio, name: 'Mi cartera', source: 'Excel', note: '' }, ...(D.others || [])];
 const PF = () => PFS()[+S.pf] || PFS()[0];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -480,7 +480,13 @@ const TIPS = {
   'r52': 'Dónde está el precio entre el mínimo (izquierda) y el máximo (derecha) de las últimas 52 semanas.',
   // cartera
   'mv': 'Valor actual de las posiciones del Excel con precios en vivo, frente a lo que costaron.',
-  'pl': 'Ganancia o pérdida acumulada desde la compra (valor − costo).',
+  'pl': 'Ganancia o pérdida de las posiciones que aún tienes (valor − costo). No incluye lo que ya vendiste.',
+  'realized': 'Lo que ganaste o perdiste al vender: monto recibido − costo promedio de compra de lo vendido. Sale del certificado de transacciones de Fintual; no incluye dividendos.',
+  's_price': 'Precio por acción al que vendiste (recibido ÷ cantidad).',
+  's_got': 'Monto en dólares de la venta, según el certificado.',
+  's_cost': 'Lo que habías pagado por las acciones vendidas, a tu precio promedio de compra en ese momento.',
+  's_gainPct': 'Ganancia dividida por el costo de lo vendido.',
+  'plAll': 'Resultado de lo que aún tienes + ganancia de lo que ya vendiste. El % se calcula sobre todo lo comprado (costo actual + costo de lo vendido). No incluye dividendos.',
   'today': 'Ganancia o pérdida del día, comparada con el S&P 500.',
   'beta': 'Cuánto se mueve la cartera cuando el S&P se mueve 1%. Sobre 1 = más agresiva que el mercado.',
   'vol': 'Desviación estándar anualizada de los retornos diarios. Más alta = más oscilaciones.',
@@ -943,15 +949,18 @@ function portfolioHTML() {
   const maxW = Math.max(...P.rows.map(r => r.weight));
   const col = (key, label) => `<th data-sort="${key}"${ta('h_' + key)} class="${k === key ? 'sorted' : ''}">${label}${k === key ? (d > 0 ? ' ↑' : ' ↓') : ''}</th>`;
   const maxSec = P.sectors[0][1];
+  const V = P.sales, all = V ? T.pl + V.gain : null;   // ventas (certificado de Fintual) y resultado total con ellas
   const subt = mine ? 'Tus posiciones valorizadas con precios en vivo'
     : `${esc(P.source || 'carteras.json')} · ${P.rows.length} posiciones valorizadas con precios en vivo`;
   return `<section id="cartera"><div class="sec-head"><h2>${mine ? 'Mi cartera' : esc(P.name)}</h2><p>${subt}</p></div>
     ${pfs.length > 1 ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-4px 0 14px"><span class="sub" style="margin:0">Cartera:</span>${segHTML('pf', pfs.map((x, i) => [String(i), x.name]))}</div>` : ''}
     ${P.note ? `<p class="note" style="margin:-6px 0 14px">⚠️ ${esc(P.note)}</p>` : ''}
     <div class="stat-row">
-      <div class="stat"><div class="l"><span${ta('mv')}>Valor de mercado</span></div><div class="v">${usd(T.mv)}</div><div class="d">Costo ${usd(T.cost)}</div></div>
+      <div class="stat"><div class="l"><span${ta('mv')}>Valor de mercado</span></div><div class="v">${usd(T.mv)}</div><div class="d">${P.model ? 'Mismo monto que tu cartera' : 'Costo ' + usd(T.cost)}</div></div>
       <div class="stat"><div class="l"><span${ta('pl')}>Resultado total</span></div><div class="v ${dir(T.pl)}">${usd(T.pl)}</div><div class="d ${dir(T.plPct)}">${pct(T.plPct)}</div></div>
       <div class="stat"><div class="l"><span${ta('today')}>Resultado hoy</span></div><div class="v ${dir(T.today)}">${usd(T.today)}</div><div class="d ${dir(T.todayPct)}">${pct(T.todayPct)} · S&P ${pct(q('^GSPC').chgPct)}</div></div>
+      ${V ? `<div class="stat"><div class="l"><span${ta('realized')}>Ganancia por ventas</span></div><div class="v ${dir(V.gain)}">${usd(V.gain)}</div><div class="d ${dir(V.gainPct)}">${pct(V.gainPct)} · ${V.n} venta${V.n === 1 ? '' : 's'}</div></div>
+      <div class="stat"><div class="l"><span${ta('plAll')}>Resultado con ventas</span></div><div class="v ${dir(all)}">${usd(all)}</div><div class="d ${dir(all)}">${pct(all / (T.cost + V.cost))}</div></div>` : ''}
       <div class="stat"><div class="l"><span${ta('beta')}>Beta vs S&P 500</span></div><div class="v">${nf(st.beta, 2)}</div><div class="d">${st.beta > 1 ? 'Más agresiva que el mercado' : 'Más defensiva que el mercado'}</div></div>
       <div class="stat"><div class="l"><span${ta('vol')}>Volatilidad anual</span></div><div class="v">${pct(st.vol, 1, false)}</div><div class="d">S&P 500: ${pct(st.spxVol, 1, false)}</div></div>
       <div class="stat"><div class="l"><span${ta('var')}>VaR 95% (1 día)</span></div><div class="v">${usd(st.var95Usd, 0)}</div><div class="d">${pct(st.var95, 2, false)} · CVaR ${pct(st.cvar95, 2, false)}</div></div>
@@ -988,7 +997,17 @@ function portfolioHTML() {
         <td>${nf(r.beta, 2)}</td><td>${nf(r.corrOil, 2)}</td><td>${nf(r.corrRates, 2)}</td><td class="${dir(r.vsMa200)}">${pct(r.vsMa200, 1)}</td><td>${rsiCell(r.rsi)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td><b>Total</b></td><td></td><td></td><td></td><td></td><td class="${dir(T.todayPct)}">${pct(T.todayPct)}</td><td class="${dir(T.today)}"><b>${usd(T.today)}</b></td><td><b>${usd(T.mv)}</b></td><td>100%</td>
         <td class="${dir(T.pl)}"><b>${usd(T.pl)}</b></td><td class="${dir(T.plPct)}">${pct(T.plPct, 1)}</td><td colspan="6"></td></tr></tfoot></table></div></div>
+    ${V ? salesHTML(V, mine) : ''}
   </section>`;
+}
+
+function salesHTML(V, mine) {
+  return `<div class="card" style="margin-top:14px"><h3${ta('realized')}>${mine ? 'Lo que has vendido' : 'Ventas'}</h3>
+    <p class="sub">Según el certificado de Fintual${V.asof ? ' del ' + shortDate(V.asof) : ''} · las ventas posteriores aparecen con el próximo certificado de transacciones</p>
+    <div class="tbl-wrap"><table class="t"><thead><tr><th>Activo</th><th>Fecha</th><th>Cantidad</th><th${ta('s_price')}>P. venta</th><th${ta('s_got')}>Recibido</th><th${ta('s_cost')}>Costo</th><th${ta('realized')}>Ganancia</th><th${ta('s_gainPct')}>Ganancia %</th></tr></thead><tbody>
+    ${V.rows.map(r => `<tr><td><span class="sym">${esc(r.sym)}</span><span class="nm">${esc(r.name)}</span></td><td>${shortDate(r.date)}</td><td>${nf(r.shares, r.shares >= 1 ? 4 : 6)}</td><td>${nf(r.usd / r.shares, 2)}</td>
+      <td>${usd(r.usd)}</td><td>${usd(r.cost)}</td><td class="${dir(r.gain)}">${usd(r.gain)}</td><td class="${dir(r.gainPct)}">${pct(r.gainPct, 1)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td><b>Total</b></td><td colspan="3">${V.n > V.rows.length ? `${V.n} ventas; se muestran las últimas ${V.rows.length}` : ''}</td><td><b>${usd(V.usd)}</b></td><td><b>${usd(V.cost)}</b></td><td class="${dir(V.gain)}"><b>${usd(V.gain)}</b></td><td class="${dir(V.gainPct)}">${pct(V.gainPct, 1)}</td></tr></tfoot></table></div></div>`;
 }
 
 function compareHTML(pfs) {

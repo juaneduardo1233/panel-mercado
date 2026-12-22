@@ -10,8 +10,8 @@ Fintual ──correo con PDF──▶ Gmail ──▶ Script de Google (tu cuent
            GitHub Actions ──pide con clave secreta──▶ enlace privado del script
 ```
 
-**Qué sale de tu cuenta de Google:** solo símbolo, nombre de la empresa, número de acciones y precio
-promedio. Tu nombre, RUT y el resto del PDF no salen de Google. GitHub no tiene acceso a tu correo.
+**Qué sale de tu cuenta de Google:** solo símbolo, nombre de la empresa, número de acciones, precio
+promedio y tus ventas (fecha, cantidad, monto y costo). Tu nombre, RUT y el resto del PDF no salen de Google. GitHub no tiene acceso a tu correo.
 
 ## Qué certificado pedir en Fintual
 Fintual › Perfil › Certificados:
@@ -62,6 +62,18 @@ y **de inmediato** cuando llega un certificado de Fintual.
 4. Elige `configurar` y **Ejecutar** una vez más (deja la revisión cada 5 minutos; la clave no cambia).
 
 Si el token vence o falla, te llega un correo y el panel sigue con la actualización de respaldo de GitHub.
+
+## Ver la ganancia de lo que ya vendiste
+
+"Mi cartera" muestra **Ganancia por ventas**, **Resultado con ventas** y el detalle de cada venta. Si instalaste
+el script antes de que existiera esta función:
+
+1. En https://script.google.com abre `Panel Fintual`, reemplaza todo `Código.gs` por el nuevo
+   **`gmail_fintual.gs`** y guarda. La clave, el token y las otras carteras no se pierden.
+2. **Implementar › Gestionar implementaciones** → lápiz → Versión: **Nueva versión** → **Implementar**.
+3. En Fintual pide el **certificado de transacciones** (Enviar a mi mail). El de inversión no trae ventas.
+
+Las ventas nuevas aparecen cada vez que llega un certificado de transacciones. No incluye dividendos.
 
 ## Agregar la cartera de otra persona (por ejemplo, un familiar)
 

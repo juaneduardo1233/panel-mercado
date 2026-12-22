@@ -5,8 +5,8 @@
  * certificados de Fintual Acciones (PDF), los lee y guarda tus posiciones dentro de tu cuenta.
  * El panel en GitHub las pide a este script con una clave secreta en cada actualización.
  *
- * Lo que sale de tu cuenta de Google: solo símbolo, nombre de la empresa, número de acciones y
- * precio promedio de compra. Tu nombre, RUT y el resto del PDF nunca salen de Google.
+ * Lo que sale de tu cuenta de Google: solo símbolo, nombre de la empresa, número de acciones, precio
+ * promedio de compra y tus ventas (fecha, cantidad, monto y costo). Tu nombre, RUT y el resto del PDF nunca salen de Google.
  *
  * Además hace de "despertador" del panel: le pide a GitHub que se actualice cada 15 minutos en
  * horario de mercado y cada 2 horas fuera de él (las tareas programadas de GitHub no son confiables),
@@ -86,15 +86,17 @@ function verCarteras() {
   if (!otras.length) Logger.log('No hay otras carteras: agrega CARTERA_2 en Propiedades del script.');
 }
 
-/** Lo que recibe GitHub: tus posiciones y, en `carteras`, las de las otras personas (sin su correo). */
+/** Lo que recibe GitHub: tus posiciones y ventas y, en `carteras`, las de las otras personas (sin su correo). */
 function respuesta() {
   const props = PropertiesService.getScriptProperties();
   const data = JSON.parse(props.getProperty('POSICIONES') || '{"error":"sin posiciones todavía"}');
+  const ventas = p => JSON.parse(props.getProperty(p + '_VENTAS') || 'null');
+  data.ventas = ventas('POSICIONES');
   let otras = [];
   try { otras = otrasCarteras(); } catch (err) { Logger.log(err.message); }
   data.carteras = otras.map(o => {
     const d = JSON.parse(props.getProperty(o.prop) || 'null');
-    return d && { nombre: o.nombre, asof: d.asof, positions: d.positions };
+    return d && { nombre: o.nombre, asof: d.asof, positions: d.positions, ventas: ventas(o.prop) };
   }).filter(Boolean);
   return JSON.stringify(data);
 }
@@ -162,6 +164,7 @@ function procesar(texto, fecha, otra) {
     if (!n('buy')) throw new Error('el certificado de transacciones no tiene compras legibles');
     const pos = posicionesActuales(ev);
     guardar({ asof, source: 'transacciones', positions: pos, cash: previo.cash }, prop);
+    guardar(Object.assign({ asof }, ventasRealizadas(ev)), prop + '_VENTAS');
     avisar('Panel actualizado desde Fintual' + quien,
       `Leí ${n('buy')} compras, ${n('sell')} ventas, ${n('div')} dividendos y ${n('split')} splits.\n` +
       `Posiciones actuales: ${pos.length} · costo total US$ ${pos.reduce((a, p) => a + p.cost, 0).toFixed(2)}.\n` +
@@ -289,6 +292,24 @@ function posicionesActuales(ev) {
   return Object.values(st).filter(p => p.units > 1e-6).map(p => ({
     sym: p.sym.replace('.', '-'), name: p.name, units: +p.units.toFixed(9), avg: +(p.cost / p.units).toFixed(4), cost: +p.cost.toFixed(2),
   })).sort((a, b) => b.cost - a.cost);
+}
+
+/** Ventas con su costo promedio al momento de vender: totales y detalle de las últimas 60
+    [fecha, símbolo, nombre, unidades, US$ recibidos, US$ de costo]. Igual que sales() de fintual.py. */
+function ventasRealizadas(ev) {
+  const orden = { split: 0, buy: 1, sell: 2, div: 3 }, st = {}, out = [];
+  ev.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : orden[a.t] - orden[b.t]).forEach(e => {
+    const p = st[e.sym] || (st[e.sym] = { units: 0, cost: 0 });
+    if (e.t === 'buy') { p.units += e.qty; p.cost += e.usd; }
+    else if (e.t === 'split') p.units *= e.ratio;
+    else if (e.t === 'sell') {
+      const q = Math.min(e.qty, p.units), costo = p.units ? p.cost / p.units * q : 0;
+      p.units -= q; p.cost -= costo;
+      out.push([e.date, e.sym.replace('.', '-'), e.name.slice(0, 40), +e.qty.toFixed(9), +e.usd.toFixed(2), +costo.toFixed(2)]);
+    }
+  });
+  const suma = i => +out.reduce((a, x) => a + x[i], 0).toFixed(2);
+  return { n: out.length, usd: suma(4), cost: suma(5), list: out.reverse().slice(0, 60) };
 }
 
 function leerBalance(texto) {

@@ -101,6 +101,29 @@ def current(events, min_units=1e-6):
     return sorted(out, key=lambda x: -x["cost"])
 
 
+def sales(events, limit=60):
+    """Ventas con su costo (precio promedio de compra al momento de vender). Totales de todo el historial y
+    detalle de las últimas `limit`: [fecha, símbolo, nombre, unidades, US$ recibidos, US$ de costo]."""
+    order = {"split": 0, "buy": 1, "sell": 2, "div": 3}
+    st, out = {}, []
+    for e in sorted(events, key=lambda e: (e["date"], order[e["t"]])):
+        p = st.setdefault(e["sym"], [0.0, 0.0])  # unidades, costo
+        if e["t"] == "buy":
+            p[0] += e["qty"]
+            p[1] += e["usd"]
+        elif e["t"] == "split":
+            p[0] *= e["ratio"]
+        elif e["t"] == "sell":
+            q = min(e["qty"], p[0])
+            cost = p[1] / p[0] * q if p[0] else 0.0
+            p[0] -= q
+            p[1] -= cost
+            out.append([e["date"], e["sym"].replace(".", "-"), e["name"], round(e["qty"], 9), round(e["usd"], 2),
+                        round(cost, 2)])
+    return {"n": len(out), "usd": round(sum(x[4] for x in out), 2), "cost": round(sum(x[5] for x in out), 2),
+            "list": out[::-1][:limit]}
+
+
 def parse_balance(text):
     """Certificado de inversión: [(nombre, unidades, balance USD)] + caja pendiente de invertir."""
     t = normalize(text)
@@ -129,7 +152,8 @@ def main():
                 sys.exit('Falta el nombre: --cartera "Nombre"')
             who = sys.argv[i + 1]
             del sys.argv[i:i + 2]
-        cur = current(parse_transactions(pdf_text(sys.argv[1])))
+        ev = parse_transactions(pdf_text(sys.argv[1]))
+        cur, sold = current(ev), {"asof": max((e["date"] for e in ev), default=""), **sales(ev)}  # último movimiento
         if not cur:
             sys.exit("No encontré compras en ese PDF: usa el certificado de transacciones. No se guardó nada.")
         if who:
@@ -140,7 +164,7 @@ def main():
                     data = json.load(f)
             lst = data.setdefault("carteras", [])
             new = {"nombre": who, "fuente": f"Fintual, importado el {date.today().isoformat()}", "nota": "",
-                   "posiciones": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur]}
+                   "posiciones": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "ventas": sold}
             at = next((k for k, c in enumerate(lst) if c.get("nombre") == who), None)
             if at is None:
                 lst.append(new)
@@ -151,7 +175,7 @@ def main():
             print(f"Guardada la cartera '{who}' ({len(cur)} posiciones) en carteras.json.")
             return
         out = {"asof": date.today().isoformat(),
-               "positions": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur]}
+               "positions": [{"sym": p["sym"], "units": p["units"], "avg": p["avg"]} for p in cur], "ventas": sold}
         dest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "posiciones_fintual.json")
         with open(dest, "w", encoding="utf-8") as f:
             json.dump(out, f, indent=1)
